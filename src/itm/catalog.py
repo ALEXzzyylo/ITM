@@ -1,0 +1,405 @@
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sqlite3
+import subprocess
+import threading
+from dataclasses import dataclass, asdict
+from pathlib import Path
+from typing import Optional
+
+VISUAL_EXTS = {".png", ".anm2", ".jpg", ".jpeg"}
+CATALOG_VERSION = 3
+CHARACTER_VARIANT_TOKENS = {
+    "black", "blue", "green", "grey", "gray", "red", "white", "yellow", "purple", "orange", "pink", "brown",
+    "cyan", "magenta", "lime", "teal", "gold", "golden", "silver", "bronze", "copper", "rainbow", "shadow",
+    "dark", "light", "pale", "neon", "pastel", "transparent", "ghostly", "bloody", "rotten", "void", "holy",
+    "unholy", "angel", "demon", "pony", "body", "head", "hair", "hand", "mask", "wing", "wings", "tail", "horn",
+    "aura", "effect", "effects", "overlay", "glow", "silhouette", "outline", "back", "front", "side", "left",
+    "right", "top", "bottom", "open", "closed", "idle", "walk", "running", "run", "jump", "falling", "fall",
+    "attack", "hurt", "death", "charge", "dash", "appear", "disappearance", "hole", "small", "big", "giant",
+    "tiny", "mini", "mega", "super", "ultra", "alternate", "alt", "variant", "form", "state", "empty", "full",
+    "normal", "default", "base", "spirit", "astral", "cosmic", "lunar", "solar", "eclipse", "corrupted", "pure",
+    "shiny", "matte", "metallic", "wooden", "stone", "iron", "steel", "bone", "flesh", "blood", "fire", "water",
+    "earth", "air", "lightning", "ice", "poison", "toxic", "decayed", "ancient", "futuristic", "tech", "mechanical",
+    "cyber", "quantum", "candy", "toy", "plush", "pixel", "retro", "classic", "modern", "festive", "holiday",
+    "winter", "summer", "spring", "autumn", "valentine", "halloween", "christmas", "birthday", "anniversary",
+    "special", "limited", "secret", "hidden", "unused", "old", "new", "test", "wip", "debug", "half", "chewed",
+}
+
+
+def semantic_norm(value: str) -> str:
+    value = re.sub(r"^#", "", value.strip())
+    value = re.sub(r"_name$", "", value, flags=re.IGNORECASE)
+    return norm_name(value)
+
+
+def character_key_norm(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+
+
+def character_base_name(path: str) -> str:
+    name = clean_stem(Path(path).name)
+    name = re.sub(r"^(?:character|costume|animated)\s+", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"^animated(?=[a-z])", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"^\d{3}[a-z]?\s*", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"^[a-z]\s+", "", name, flags=re.IGNORECASE)
+    lowered = name.lower().replace("whitepony", "white pony").replace("halfchewedpony", "half chewed pony")
+    tokens = lowered.split()
+    while len(tokens) > 1 and tokens[-1] in CHARACTER_VARIANT_TOKENS:
+        tokens.pop()
+    return " ".join(tokens).strip().title() or clean_stem(Path(path).name)
+
+
+def norm_name(value: str) -> str:
+    value = value.lower().replace("&", " and ")
+    value = value.replace("'", "").replace("’", "")
+    value = re.sub(r"\bmega[\s_-]*satan2?head\b", "megasatan", value)
+    value = re.sub(r"\bmega[\s_-]*satan2?[\s_-]*effects?\b", "megasatan", value)
+    value = re.sub(r"\bmega[\s_-]*satan2?\b", "megasatan", value)
+    value = re.sub(r"\bmoms\b", "mom", value)
+    value = re.sub(r"^(boss|monster)\s+", "", value)
+    for word in ("boss", "monster", "portrait", "bossname", "playername", "achievement", "effect", "effects"):
+        value = re.sub(rf"\b{word}\b", " ", value)
+    value = re.sub(r"\bfoot stomp\b", " ", value)
+    value = re.sub(r"\b(?:left|right) hand\b", " ", value)
+    value = re.sub(r"\bphase\s*\d+\b", " ", value)
+    value = re.sub(r"\b\d+\b", " ", value)
+    value = re.sub(r"[^a-z0-9]+", " ", value)
+    tokens = [t for t in value.split() if t not in {"head", "body", "leg", "hand", "the", "ii", "iii", "iv"}]
+    return " ".join(tokens).strip()
+
+
+def clean_stem(path: str) -> str:
+    name = Path(path).stem
+    name = re.sub(r"^\d{3}\.\d{3}[_\s-]*", "", name)
+    name = re.sub(r"^\d{3}[_\s-]*", "", name)
+    name = re.sub(r"^(collectibles_|costume_|portrait_|bossname_|playername_|achievement_|boss_|monster_)", "", name)
+    name = re.sub(r"_\d+$", "", name)
+    return name.replace("_", " ").strip().title() or Path(path).stem
+
+
+@dataclass
+class AssetRecord:
+    path: str
+    category: str
+    group_key: str
+    display_name: str
+    abs_path: str
+    entity_id: str = ""
+    variant: str = ""
+    item_id: str = ""
+    metadata: str = "{}"
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class VanillaCatalog:
+    def __init__(self, db_path: Path):
+        self.db_path = db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.lock = threading.RLock()
+        self.item_maps = {}
+        self._init()
+
+    def close(self):
+        self.conn.close()
+
+    def _init(self):
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS assets (
+                path TEXT PRIMARY KEY,
+                path_folded TEXT NOT NULL,
+                category TEXT NOT NULL,
+                group_key TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                abs_path TEXT NOT NULL,
+                entity_id TEXT,
+                variant TEXT,
+                item_id TEXT,
+                metadata TEXT
+            )
+            """
+        )
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_group ON assets(group_key)")
+        self.conn.execute("CREATE INDEX IF NOT EXISTS idx_assets_folded ON assets(path_folded)")
+        self.conn.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        version = self.conn.execute("PRAGMA user_version").fetchone()[0]
+        if version != CATALOG_VERSION:
+            self.clear()
+            self.conn.execute(f"PRAGMA user_version = {CATALOG_VERSION}")
+        self.conn.commit()
+        row = self.conn.execute("SELECT value FROM metadata WHERE key = 'item_maps'").fetchone()
+        if row:
+            try:
+                self.item_maps = json.loads(row[0])
+            except (TypeError, ValueError):
+                self.item_maps = {}
+
+    def clear(self):
+        with self.lock:
+            self.conn.execute("DELETE FROM assets")
+            self.conn.execute("DELETE FROM metadata")
+            self.item_maps = {}
+            self.conn.commit()
+
+    def set_item_maps(self, item_maps: dict):
+        with self.lock:
+            self.item_maps = item_maps
+            self.conn.execute(
+                "INSERT OR REPLACE INTO metadata (key, value) VALUES ('item_maps', ?)",
+                (json.dumps(item_maps, ensure_ascii=False),),
+            )
+            self.conn.commit()
+
+    def classify(self, path: str):
+        return classify_asset(path, {"items": self.item_maps})
+
+    def add(self, record: AssetRecord):
+        with self.lock:
+            self.conn.execute(
+                """
+                INSERT OR REPLACE INTO assets
+                (path, path_folded, category, group_key, display_name, abs_path, entity_id, variant, item_id, metadata)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    record.path,
+                    record.path.lower(),
+                    record.category,
+                    record.group_key,
+                    record.display_name,
+                    record.abs_path,
+                    record.entity_id,
+                    record.variant,
+                    record.item_id,
+                    record.metadata,
+                ),
+            )
+
+    def commit(self):
+        with self.lock:
+            self.conn.commit()
+
+    def get(self, path: str) -> Optional[AssetRecord]:
+        with self.lock:
+            row = self.conn.execute("SELECT * FROM assets WHERE path = ?", (path,)).fetchone()
+            if not row:
+                row = self.conn.execute("SELECT * FROM assets WHERE path_folded = ?", (path.lower(),)).fetchone()
+            if not row:
+                return None
+            data = dict(row)
+            data.pop("path_folded", None)
+            return AssetRecord(**data)
+
+    def count(self) -> int:
+        with self.lock:
+            return self.conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+
+
+def _parse_xml_maps(roots: list[Path]) -> dict:
+    entities: dict[tuple[str, str], dict] = {}
+    boss_ids_by_name: dict[str, str] = {}
+    items: dict[str, dict] = {}
+    players: dict[str, dict] = {}
+    costumes: dict[str, dict] = {}
+
+    for root in roots:
+        for rel in ("entities2.xml", "items.xml", "players.xml", "costumes2.xml"):
+            path = root / rel
+            if not path.exists():
+                continue
+            try:
+                import xml.etree.ElementTree as ET
+                tree = ET.parse(path)
+            except Exception:
+                continue
+            if rel == "entities2.xml":
+                for node in tree.getroot().findall("entity"):
+                    key = (node.get("id", ""), node.get("variant", ""))
+                    entities[key] = {
+                        "name": node.get("name", ""),
+                        "anm2path": node.get("anm2path", ""),
+                        "boss": node.get("boss", "0"),
+                        "bossID": node.get("bossID", ""),
+                    }
+                    if node.get("boss") == "1" and node.get("bossID"):
+                        boss_ids_by_name[norm_name(node.get("name", ""))] = node.get("bossID")
+            elif rel == "items.xml":
+                for node in tree.getroot():
+                    if node.get("id"):
+                        items[node.get("id")] = {
+                            "name": node.get("name", ""),
+                            "gfx": node.get("gfx", ""),
+                            "type": node.tag,
+                        }
+            elif rel == "players.xml":
+                for node in tree.getroot().findall("player"):
+                    players[node.get("name", "")] = dict(node.attrib)
+            elif rel == "costumes2.xml":
+                for node in tree.getroot().findall("costume"):
+                    costumes[node.get("anm2path", "")] = dict(node.attrib)
+
+    return {"entities": entities, "boss_ids_by_name": boss_ids_by_name, "items": items, "players": players, "costumes": costumes}
+
+
+def classify_asset(path: str, maps: Optional[dict] = None) -> tuple[str, str, str, str, str, str]:
+    maps = maps or {}
+    lower = path.lower()
+    display = clean_stem(path)
+
+    item_match = re.search(r"collectibles_(\d+)_", lower)
+    costume_match = re.search(r"costume_(\d+)_", lower)
+    char_item_match = re.search(r"characters/(\d+)_", lower)
+    if item_match or costume_match or char_item_match:
+        item_id = str(int((item_match or costume_match or char_item_match).group(1)))
+        info = maps.get("items", {}).get(item_id, {})
+        name = info.get("name") or display
+        category = "Costume" if costume_match or "/characters/" in lower else "Item"
+        return category, f"item:{item_id}", name, "", "", item_id
+
+    entity_match = re.search(r"(?:^|/)(\d{3})\.(\d{3})[_-]", lower)
+    portrait_match = re.search(r"portrait_(\d+)\.(\d+)_", lower)
+    bossname_match = re.search(r"bossname_(\d+)\.(\d+)_", lower)
+    if entity_match or portrait_match or bossname_match:
+        match = entity_match or portrait_match or bossname_match
+        entity_id, variant = match.group(1), match.group(2)
+        info = maps.get("entities", {}).get((entity_id, variant), {})
+        name = info.get("name") or display
+        if info.get("boss") == "1" or "/bosses/" in lower or "/ui/boss/" in lower or "bosshp" in lower:
+            boss_id = info.get("bossID") or maps.get("boss_ids_by_name", {}).get(norm_name(name), "")
+            key = f"boss:{boss_id}:{norm_name(name)}" if boss_id else f"boss:{norm_name(name)}"
+            return "Boss", key, name, entity_id, variant, ""
+        if entity_id == "3":
+            return "Familiar", f"familiar:{norm_name(name)}", name, entity_id, variant, ""
+        return "Entity", f"entity:{entity_id}:{variant}", name, entity_id, variant, ""
+
+    boss_sprite = re.search(r"boss_(\d+)_(.+)\.png$", lower)
+    if boss_sprite:
+        name = clean_stem(Path(path).name)
+        boss_id = maps.get("boss_ids_by_name", {}).get(norm_name(name), "")
+        key = f"boss:{boss_id}:{norm_name(name)}" if boss_id else f"boss:{norm_name(name)}"
+        return "Boss", key, name, boss_sprite.group(1), "", ""
+
+    monster_match = re.search(r"monster_(\d+)_(.+)\.png$", lower)
+    if monster_match:
+        name = clean_stem(Path(path).name)
+        return "Enemy", f"entity:{monster_match.group(1)}:{norm_name(name)}", name, monster_match.group(1), "", ""
+
+    if "familiar" in lower:
+        name = clean_stem(Path(path).name)
+        return "Familiar", f"familiar:{norm_name(name)}", name, "3", "", ""
+
+    if "/characters/" in lower:
+        name = character_base_name(path)
+        base_norm = norm_name(name)
+        for item_id, info in maps.get("items", {}).items():
+            item_norm = semantic_norm(info.get("name", ""))
+            if item_norm and (base_norm == item_norm or base_norm.startswith(item_norm + " ") or base_norm.endswith(" " + item_norm)):
+                display_name = info.get("name") or name
+                if display_name.startswith("#"):
+                    display_name = name
+                return "Costume", f"item:{item_id}", display_name, "", "", item_id
+        return "Character", f"character:{character_key_norm(name)}", name, "", "", ""
+
+    if "/ui/boss/" in lower or "bosshp_icons" in lower:
+        name = clean_stem(Path(path).name)
+        boss_id = maps.get("boss_ids_by_name", {}).get(norm_name(name), "")
+        key = f"boss:{boss_id}:{norm_name(name)}" if boss_id else f"boss:{norm_name(name)}"
+        return "Boss UI", key, name, "", "", ""
+
+    if "/items/" in lower or "/pickups/" in lower:
+        name = clean_stem(Path(path).name)
+        return "Item", f"itemname:{norm_name(name)}", name, "", "", ""
+
+    if "/ui/" in lower:
+        name = clean_stem(Path(path).name)
+        return "UI", f"ui:{norm_name(name)}", name, "", "", ""
+
+    if "/grid/" in lower:
+        name = clean_stem(Path(path).name)
+        return "Environment", f"grid:{norm_name(name)}", name, "", "", ""
+
+    if "/effects/" in lower:
+        name = clean_stem(Path(path).name)
+        return "Effect", f"effect:{norm_name(name)}", name, "", "", ""
+
+    name = clean_stem(Path(path).name)
+    return "Other", f"other:{norm_name(name)}", name, "", "", ""
+
+
+def ensure_vanilla_roots(game_dir: Path | None, work_dir: Path) -> list[Path]:
+    if game_dir is None:
+        raise RuntimeError("请选择原版资源包/已解包目录，或选择游戏目录以自动解包。")
+    roots = []
+    for name in ("resources", "resources-dlc3"):
+        root = game_dir / name
+        if (root / "gfx").exists():
+            roots.append(root)
+    if roots:
+        return roots
+
+    extractor = game_dir / "tools" / "ResourceExtractor" / "ResourceExtractor.exe"
+    if not extractor.exists():
+        raise RuntimeError("未找到已解包资源，也未找到官方 ResourceExtractor。")
+    output = work_dir / "vanilla_resources"
+    output.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [str(extractor), str(game_dir), str(output)],
+        cwd=str(extractor.parent),
+        check=True,
+    )
+    for name in ("resources", "resources-dlc3"):
+        root = output / name
+        if (root / "gfx").exists():
+            roots.append(root)
+    if not roots:
+        raise RuntimeError("ResourceExtractor 完成，但未找到 resources/gfx。")
+    return roots
+
+
+def build_catalog(game_dir: Path | None, db_path: Path, work_dir: Path, vanilla_dir: Path | None = None) -> dict:
+    if vanilla_dir:
+        roots = []
+        for name in ("resources", "resources-dlc3"):
+            root = vanilla_dir / name
+            if (root / "gfx").exists():
+                roots.append(root)
+        if not roots:
+            raise RuntimeError("已解包资源目录中未找到 resources/gfx 或 resources-dlc3/gfx。")
+    else:
+        roots = ensure_vanilla_roots(game_dir, work_dir)
+    maps = _parse_xml_maps(roots)
+    catalog = VanillaCatalog(db_path)
+    catalog.clear()
+    catalog.set_item_maps(maps.get("items", {}))
+    count = 0
+    for root in roots:
+        for file in root.rglob("*"):
+            if not file.is_file() or file.suffix.lower() not in VISUAL_EXTS:
+                continue
+            rel = file.relative_to(root).as_posix()
+            category, group_key, display_name, entity_id, variant, item_id = classify_asset(rel, maps)
+            catalog.add(
+                AssetRecord(
+                    path=rel,
+                    category=category,
+                    group_key=group_key,
+                    display_name=display_name,
+                    abs_path=str(file),
+                    entity_id=entity_id,
+                    variant=variant,
+                    item_id=item_id,
+                    metadata=json.dumps({"root": root.name}, ensure_ascii=False),
+                )
+            )
+            count += 1
+    catalog.commit()
+    catalog.close()
+    return {"assets": count, "roots": [str(r) for r in roots], "db": str(db_path)}
