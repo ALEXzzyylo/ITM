@@ -8,7 +8,8 @@ ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "dist" / "selfuse"
 TARGET = ROOT / "dist" / "release"
 REQUIRED_FILES = ("ITM.exe",)
-OPTIONAL_FILES = ("ITM.ico", "ITM_vanilla_resources.zip")
+OPTIONAL_FILES = ("ITM.ico",)
+OPTIONAL_DIRS = ("locales",)
 
 
 def sha256(path: Path) -> str:
@@ -34,6 +35,10 @@ def main() -> None:
     staging.mkdir(parents=True)
     for name in files:
         shutil.copy2(SOURCE / name, staging / name)
+    for name in OPTIONAL_DIRS:
+        source_dir = SOURCE / name
+        if source_dir.is_dir():
+            shutil.copytree(source_dir, staging / name)
 
     if TARGET.exists():
         shutil.rmtree(TARGET)
@@ -42,6 +47,13 @@ def main() -> None:
     for name in files:
         path = TARGET / name
         print(f"{name}\t{path.stat().st_size} bytes\t{sha256(path)}")
+    for name in OPTIONAL_DIRS:
+        dir_path = TARGET / name
+        if dir_path.is_dir():
+            count = sum(1 for path in dir_path.rglob("*") if path.is_file())
+            print(f"{name}/\t{count} files")
+        elif name == "locales":
+            print("警告：发布版缺少 locales 文件夹，外置语言包不可用。")
     print(f"发布版已生成：{TARGET}")
 
 

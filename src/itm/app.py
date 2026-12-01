@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__
+from . import __version__, i18n
 from .anm2 import describe_anm2
 from .catalog import VanillaCatalog, build_catalog
 from .compat import audit_selections
@@ -50,7 +50,7 @@ def resolve_vanilla_source(raw_path: str, game_dir: Path | None) -> Path | None:
                 for info in archive.infolist():
                     name = info.filename.replace("\\", "/")
                     if name.startswith("/") or ".." in Path(name).parts:
-                        raise RuntimeError("原版资源包包含不安全路径")
+                        raise RuntimeError(i18n.tr("backend.error.unsafeZip"))
                 archive.extractall(target)
         return target
     return raw
@@ -101,6 +101,7 @@ class AppState:
         self.backup_compare_dir: Path | None = None
         self.backup_dir: Path | None = None
         self.backup_enabled = False
+        self.language = ""
         self.ui_options: dict = {}
         self.catalog: VanillaCatalog | None = None
         self.scan_result: ScanResult | None = None
@@ -125,6 +126,7 @@ class AppState:
             self.backup_compare_dir = Path(data["backup_compare_dir"]) if data.get("backup_compare_dir") else None
             self.backup_dir = Path(data["backup_dir"]) if data.get("backup_dir") else None
             self.backup_enabled = bool(data.get("backup_enabled", False))
+            self.language = str(data.get("language", "") or "")
             self.ui_options = data.get("ui_options", {})
         except Exception:
             pass
@@ -139,6 +141,7 @@ class AppState:
                     "backup_compare_dir": str(self.backup_compare_dir) if self.backup_compare_dir else "",
                     "backup_dir": str(self.backup_dir) if self.backup_dir else "",
                     "backup_enabled": self.backup_enabled,
+                    "language": self.language,
                     "ui_options": self.ui_options,
                 },
                 ensure_ascii=False,
@@ -230,6 +233,7 @@ class AppState:
             "backup_compare_dir": str(self.backup_compare_dir) if self.backup_compare_dir else "",
             "backup_dir": str(self.backup_dir) if self.backup_dir else "",
             "backup_enabled": self.backup_enabled,
+            "language": self.language,
             "ui_options": self.ui_options,
             "catalog_assets": self.catalog.count() if self.catalog else 0,
             "scan_stats": self.scan_result.stats if self.scan_result else {},
@@ -261,55 +265,58 @@ def _update_job(**changes):
 
 def _job_progress_callback(job_id: str):
     def callback(stage: str, current: int, total: int):
-        if "复制" in stage or "备份" in stage:
+        if stage in ("copy", "backup"):
             base, span = 0, 35
-        elif "应用" in stage:
+        elif stage == "apply":
             base, span = 35, 55
         else:
             base, span = 90, 10
         ratio = current / total if total else 1
+        label = i18n.tr(f"backend.progress.{stage}")
         with JOB_LOCK:
             if JOB_STATE["id"] != job_id:
                 return
             JOB_STATE["progress"] = min(99, int(base + span * ratio))
-            JOB_STATE["message"] = f"{stage} {current}/{total}" if total else stage
+            JOB_STATE["message"] = f"{label} {current}/{total}" if total else label
 
     return callback
 
 
-def _run_job(job_id: str, worker):
+def _run_job(job_id: str, worker, language: str = ""):
+    if language:
+        i18n.set_language(language)
     try:
         result = worker(job_id)
-        _update_job(status="done", progress=100, message="已完成", result=result, error="")
+        _update_job(status="done", progress=100, message=i18n.tr("backend.progress.done"), result=result, error="")
     except Exception as exc:
-        _update_job(status="error", message="处理失败", error=str(exc), result=None)
+        _update_job(status="error", message=i18n.tr("backend.progress.failed"), error=str(exc), result=None)
 
 
-def _start_job(kind: str, worker) -> str:
+def _start_job(kind: str, worker, language: str = "") -> str:
     with JOB_LOCK:
         if JOB_STATE["status"] == "running":
-            raise RuntimeError("已有导出或应用任务正在运行，请等待完成。")
+            raise RuntimeError(i18n.tr("backend.error.jobRunning"))
         job_id = uuid.uuid4().hex
         JOB_STATE.update(
             id=job_id,
             kind=kind,
             status="running",
             progress=0,
-            message="正在准备…",
+            message=i18n.tr("backend.progress.preparing"),
             result=None,
             error="",
         )
-    threading.Thread(target=_run_job, args=(job_id, worker), daemon=True).start()
+    threading.Thread(target=_run_job, args=(job_id, worker, language), daemon=True).start()
     return job_id
 
 
 def _export_job(job_id: str, data: dict):
     if not STATE.scan_result or not STATE.mods_dir:
-        raise RuntimeError("请先扫描 Mod 目录")
+        raise RuntimeError(i18n.tr("backend.error.scanFirst"))
     output_dir = Path(data["output_dir"]).expanduser().resolve()
     compatibility = audit_selections(STATE.scan_result, data.get("selections", {}), data.get("mixes", {}))
     if not compatibility["ok"]:
-        raise RuntimeError(f"预检发现 {compatibility['summary']['errors']} 个错误，已取消导出")
+        raise RuntimeError(i18n.tr("backend.error.preflightExport", count=compatibility["summary"]["errors"]))
     manifest = export_cleaned_mods(
         STATE.mods_dir,
         output_dir,
@@ -320,7 +327,7 @@ def _export_job(job_id: str, data: dict):
         clear_copies=bool(data.get("clear_redundancies", False)),
         mixes=data.get("mixes", {}),
     )
-    _update_job(progress=92, message="正在扫描导出结果…")
+    _update_job(progress=92, message=i18n.tr("backend.progress.rescanExport"))
     remaining = scan_mods(
         output_dir,
         STATE.catalog,
@@ -336,12 +343,12 @@ def _export_job(job_id: str, data: dict):
 
 def _apply_job(job_id: str, data: dict):
     if not STATE.scan_result or not STATE.mods_dir:
-        raise RuntimeError("请先扫描 Mod 目录")
+        raise RuntimeError(i18n.tr("backend.error.scanFirst"))
     backup_raw = data.get("backup_dir", "").strip()
     backup_dir = Path(backup_raw).expanduser().resolve() if backup_raw else None
     compatibility = audit_selections(STATE.scan_result, data.get("selections", {}), data.get("mixes", {}))
     if not compatibility["ok"]:
-        raise RuntimeError(f"预检发现 {compatibility['summary']['errors']} 个错误，已取消应用")
+        raise RuntimeError(i18n.tr("backend.error.preflightApply", count=compatibility["summary"]["errors"]))
     manifest = apply_cleaned_mods(
         STATE.mods_dir,
         STATE.scan_result,
@@ -352,7 +359,7 @@ def _apply_job(job_id: str, data: dict):
         clear_copies=bool(data.get("clear_redundancies", False)),
         mixes=data.get("mixes", {}),
     )
-    _update_job(progress=92, message="正在重新扫描 Mod 目录…")
+    _update_job(progress=92, message=i18n.tr("backend.progress.rescanApply"))
     STATE.scan_result = scan_mods(
         STATE.mods_dir,
         STATE.catalog,
@@ -430,7 +437,11 @@ class Handler(BaseHTTPRequestHandler):
             return {}
         return json.loads(self.rfile.read(length).decode("utf-8"))
 
+    def _request_language(self) -> str:
+        return self.headers.get("X-ITM-Language", "") or STATE.language or "en"
+
     def do_GET(self):
+        i18n.set_language(self._request_language())
         parsed = urlparse(self.path)
         if parsed.path == "/":
             self._send_file(static_dir() / "index.html")
@@ -448,6 +459,22 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/status":
             self._send_json(STATE.status())
             return
+        if parsed.path == "/api/locales":
+            i18n.reload_locales()
+            self._send_json({
+                "languages": i18n.available_languages(),
+                "external_dir": str(i18n.external_locales_dir()),
+            })
+            return
+        if parsed.path == "/api/locale":
+            query = parse_qs(parsed.query)
+            language = query.get("lang", [""])[0]
+            payload = i18n.locale_payload(language)
+            if payload is None:
+                self._send_json({"error": i18n.tr("backend.error.localeMissing", language=language)}, 404)
+                return
+            self._send_json(payload)
+            return
         if parsed.path == "/api/conflicts":
             if not STATE.scan_result:
                 self._send_json({"groups": [], "stats": {}})
@@ -460,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
             with JOB_LOCK:
                 job = dict(JOB_STATE)
             if not job_id or job["id"] != job_id:
-                self._send_json({"error": "任务不存在"}, 404)
+                self._send_json({"error": i18n.tr("backend.error.jobMissing")}, 404)
                 return
             self._send_json(job)
             return
@@ -487,17 +514,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
 
     def do_POST(self):
+        i18n.set_language(self._request_language())
         parsed = urlparse(self.path)
         try:
             data = self._read_json()
             if parsed.path == "/api/scan":
                 return self._handle_scan(data)
             if parsed.path == "/api/export":
-                job_id = _start_job("export", lambda current_job_id: _export_job(current_job_id, data))
+                job_id = _start_job("export", lambda current_job_id: _export_job(current_job_id, data), self._request_language())
                 self._send_json({"job_id": job_id})
                 return
             if parsed.path == "/api/apply":
-                job_id = _start_job("apply", lambda current_job_id: _apply_job(current_job_id, data))
+                job_id = _start_job("apply", lambda current_job_id: _apply_job(current_job_id, data), self._request_language())
                 self._send_json({"job_id": job_id})
                 return
             if parsed.path == "/api/audit":
@@ -519,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_audit(self, data: dict):
         if not STATE.scan_result:
-            raise RuntimeError("请先扫描 Mod 目录")
+            raise RuntimeError(i18n.tr("backend.error.scanFirst"))
         report = audit_selections(STATE.scan_result, data.get("selections", {}), data.get("mixes", {}))
         self._send_json(report)
 
@@ -529,26 +557,29 @@ class Handler(BaseHTTPRequestHandler):
             STATE.backup_dir = Path(raw).expanduser().resolve() if raw else None
         if "backup_enabled" in data:
             STATE.backup_enabled = bool(data.get("backup_enabled"))
+        if "language" in data:
+            STATE.language = str(data.get("language", "") or "")
+            i18n.set_language(STATE.language or self._request_language())
         if "ui_options" in data:
             STATE.ui_options = data.get("ui_options", {})
         STATE.save_config()
-        self._send_json({"ok": True, "backup_dir": str(STATE.backup_dir) if STATE.backup_dir else "", "backup_enabled": STATE.backup_enabled, "ui_options": STATE.ui_options})
+        self._send_json({"ok": True, "backup_dir": str(STATE.backup_dir) if STATE.backup_dir else "", "backup_enabled": STATE.backup_enabled, "language": STATE.language, "ui_options": STATE.ui_options})
 
     def _handle_scan(self, data: dict):
         mods_dir = Path(data["mods_dir"]).expanduser().resolve()
         if not mods_dir.exists():
-            raise RuntimeError("Mod 目录不存在")
+            raise RuntimeError(i18n.tr("backend.error.modsMissing"))
         game_raw = data.get("game_dir", "").strip()
         game_dir = Path(game_raw).expanduser().resolve() if game_raw else mods_dir.parent
         if not game_dir.exists():
-            raise RuntimeError("游戏目录不存在")
+            raise RuntimeError(i18n.tr("backend.error.gameMissing"))
         rebuild = bool(data.get("rebuild_catalog", False))
         vanilla_raw = data.get("vanilla_dir", "").strip()
         if not vanilla_raw and STATE.vanilla_dir:
             vanilla_raw = str(STATE.vanilla_dir)
         vanilla_dir = resolve_vanilla_source(vanilla_raw, game_dir)
         if vanilla_dir and not vanilla_dir.exists():
-            raise RuntimeError("原版资源目录不存在")
+            raise RuntimeError(i18n.tr("backend.error.vanillaMissing"))
         source_changed = STATE.vanilla_dir != vanilla_dir
         if rebuild or source_changed or not STATE.db_path.exists() or STATE.catalog is None:
             STATE.catalog = VanillaCatalog(STATE.db_path)
@@ -564,7 +595,7 @@ class Handler(BaseHTTPRequestHandler):
             backup_raw = str(STATE.backup_compare_dir)
         STATE.backup_compare_dir = Path(backup_raw).expanduser().resolve() if backup_raw else None
         if STATE.backup_compare_dir and not STATE.backup_compare_dir.exists():
-            raise RuntimeError("备份对比目录不存在")
+            raise RuntimeError(i18n.tr("backend.error.backupMissing"))
         STATE.scan_result = scan_mods(
             mods_dir,
             STATE.catalog,
@@ -587,9 +618,9 @@ class Handler(BaseHTTPRequestHandler):
         root.withdraw()
         try:
             path = filedialog.asksaveasfilename(
-                title="导出选择 JSON",
+                title=i18n.tr("backend.dialog.saveJsonTitle"),
                 defaultextension=".json",
-                filetypes=[("JSON 文件", "*.json"), ("所有文件", "*.*")],
+                filetypes=[(i18n.tr("backend.dialog.jsonFilter"), "*.json"), (i18n.tr("backend.dialog.allFilter"), "*.*")],
                 initialfile="itm_selections.json",
             )
         finally:
@@ -606,7 +637,7 @@ class Handler(BaseHTTPRequestHandler):
         from tkinter import filedialog
         root = tk.Tk()
         root.withdraw()
-        path = filedialog.askdirectory(title=data.get("title", "选择文件夹"))
+        path = filedialog.askdirectory(title=data.get("title") or i18n.tr("backend.dialog.chooseFolder"))
         root.destroy()
         self._send_json({"path": path})
 

@@ -4,67 +4,75 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ITM</title>
-  <link rel="stylesheet" href="/static/style.css?v=41">
+  <link rel="stylesheet" href="/static/style.css?v=43">
 </head>
 <body>
   <details class="panel setup-panel" open>
     <summary class="setup-summary">
       <span class="app-title">ITM</span>
-      <span class="subtitle">Isaac Texture Manager · 以撒外观 Mod 冲突整理工具</span>
-      <span class="setup-hint">路径设置 · 只需选择 Mods 目录，游戏目录自动推断</span>
-      <span id="status" class="status">未扫描</span>
+      <span class="subtitle" data-i18n="app.subtitle">Isaac Texture Manager · 以撒外观 Mod 冲突整理工具</span>
+      <span class="setup-hint" data-i18n="app.setupHint">路径设置 · 只需选择 Mods 目录，游戏目录自动推断</span>
+      <span id="status" class="status" data-i18n="status.notScanned">未扫描</span>
     </summary>
     <div class="setup-grid">
       <div class="field">
-        <label for="modsDir">Mod 目录</label>
+        <label for="modsDir" data-i18n="setup.modsDir">Mod 目录</label>
         <div class="input-row">
-          <input id="modsDir" placeholder="例如 ...\The Binding of Isaac Rebirth\mods">
-          <button type="button" data-browse="modsDir">浏览</button>
+          <input id="modsDir" data-i18n-placeholder="setup.modsDirPlaceholder" placeholder="例如 ...\The Binding of Isaac Rebirth\mods">
+          <button type="button" data-browse="modsDir" data-i18n="common.browse">浏览</button>
         </div>
       </div>
-      <button id="scanBtn" class="primary"><span id="scanBtnLabel">扫描 / 刷新缓存</span><span id="scanSpinner" class="spinner hidden" aria-hidden="true"></span></button>
+      <button id="scanBtn" class="primary"><span id="scanBtnLabel" data-i18n="setup.scan">扫描 / 刷新缓存</span><span id="scanSpinner" class="spinner hidden" aria-hidden="true"></span></button>
       <details class="advanced-settings">
-        <summary>高级设置</summary>
+        <summary data-i18n="setup.advanced">高级设置</summary>
         <div class="advanced-grid">
           <div class="field">
-            <label for="vanillaDir">原版资源包 / 已解包目录 <span class="info-icon" title="可填 ZIP 或已解包目录；留空时自动寻找 EXE 旁的 ITM_vanilla_resources.zip">i</span></label>
+            <label for="languageSelect" data-i18n="lang.label">语言</label>
+            <select id="languageSelect">
+              <option value="" data-i18n="lang.system">跟随系统</option>
+              <option value="zh-CN" data-i18n="lang.zhCN">简体中文</option>
+              <option value="en" data-i18n="lang.en">English</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="vanillaDir"><span data-i18n="setup.vanilla">原版资源包 / 已解包目录</span> <span class="info-icon" data-i18n-title="setup.vanillaHint" title="可填 ZIP 或已解包目录；留空时自动寻找 EXE 旁的 ITM_vanilla_resources.zip">i</span></label>
             <div class="input-row">
-              <input id="vanillaDir" placeholder="留空则自动寻找 EXE 旁的资源包">
-              <button type="button" data-browse="vanillaDir">浏览</button>
+              <input id="vanillaDir" data-i18n-placeholder="setup.vanillaPlaceholder" placeholder="留空则自动寻找 EXE 旁的资源包">
+              <button type="button" data-browse="vanillaDir" data-i18n="common.browse">浏览</button>
             </div>
           </div>
           <div class="field">
-            <label for="backupCompareDir">备份对比目录 <span class="info-icon" title="把备份目录作为额外来源参与扫描；留空可关闭对比">i</span></label>
+            <label for="backupCompareDir"><span data-i18n="setup.backupCompare">备份对比目录</span> <span class="info-icon" data-i18n-title="setup.backupCompareHint" title="把备份目录作为额外来源参与扫描；留空可关闭对比">i</span></label>
             <div class="input-row">
-              <input id="backupCompareDir" placeholder="可选：把备份作为额外来源参与扫描">
-              <button type="button" data-browse="backupCompareDir">浏览</button>
+              <input id="backupCompareDir" data-i18n-placeholder="setup.backupComparePlaceholder" placeholder="可选：把备份作为额外来源参与扫描">
+              <button type="button" data-browse="backupCompareDir" data-i18n="common.browse">浏览</button>
             </div>
           </div>
           <div class="field backup-field">
-            <label for="backupDir">应用备份路径 <span class="info-icon" title="选择父文件夹，应用前会在其中自动创建不存在的备份子目录">i</span></label>
+            <label for="backupDir"><span data-i18n="setup.backupDir">应用备份路径</span> <span class="info-icon" data-i18n-title="setup.backupDirHint" title="选择父文件夹，应用前会在其中自动创建不存在的备份子目录">i</span></label>
             <div class="input-row">
-              <input id="backupDir" placeholder="选择父文件夹后自动新建备份子目录">
-              <button type="button" data-browse="backupDir">浏览</button>
+              <input id="backupDir" data-i18n-placeholder="setup.backupDirPlaceholder" placeholder="选择父文件夹后自动新建备份子目录">
+              <button type="button" data-browse="backupDir" data-i18n="common.browse">浏览</button>
             </div>
-            <label class="check"><input id="backupEnabled" type="checkbox"> 每次应用前备份当前 Mods</label>
+            <label class="check"><input id="backupEnabled" type="checkbox"> <span data-i18n="setup.backupEnabled">每次应用前备份当前 Mods</span></label>
           </div>
-          <label class="check"><input id="rebuildCatalog" type="checkbox"> 重建原版分类数据库 <span class="info-icon" title="强制重建分类数据库；分类规则升级时会自动重建">i</span></label>
-          <label class="check"><input id="includeVanillaOnly" type="checkbox"> 显示仅原版差异 <span class="info-icon" title="显示单个 Mod 覆盖原版但没有 Mod 之间冲突的资源">i</span></label>
-          <label class="check"><input id="includeBackupOnly" type="checkbox" checked> 显示备份回退项 <span class="info-icon" title="开启备份对比后，显示当前已恢复为原版、但备份里仍有文件的资源；选择备份来源可写回 Mod 目录">i</span></label>
+          <label class="check"><input id="rebuildCatalog" type="checkbox"> <span data-i18n="setup.rebuildCatalog">重建原版分类数据库</span> <span class="info-icon" data-i18n-title="setup.rebuildCatalogHint" title="强制重建分类数据库；分类规则升级时会自动重建">i</span></label>
+          <label class="check"><input id="includeVanillaOnly" type="checkbox"> <span data-i18n="setup.includeVanillaOnly">显示仅原版差异</span> <span class="info-icon" data-i18n-title="setup.includeVanillaOnlyHint" title="显示单个 Mod 覆盖原版但没有 Mod 之间冲突的资源">i</span></label>
+          <label class="check"><input id="includeBackupOnly" type="checkbox" checked> <span data-i18n="setup.includeBackupOnly">显示备份回退项</span> <span class="info-icon" data-i18n-title="setup.includeBackupOnlyHint" title="开启备份对比后，显示当前已恢复为原版、但备份里仍有文件的资源；选择备份来源可写回 Mod 目录">i</span></label>
         </div>
         <details class="operation-settings">
-          <summary>应用与整理选项</summary>
+          <summary data-i18n="ops.title">应用与整理选项</summary>
           <div class="operation-grid">
-            <label class="check"><input id="autoNextSlot" type="checkbox"> 选择后自动下一个 <span class="info-icon" title="开启后，选择来源会自动跳到下一个未选冲突；关闭则停留在当前槽位">i</span></label>
-            <label class="check"><input id="applyVisibleOnly" type="checkbox" checked> 仅应用当前列表可见项 <span class="info-icon" title="默认开启，避免旧选择一起被应用；取消后会应用所有已保存选择">i</span></label>
-            <label class="check"><input id="syncBaseToDlc" type="checkbox" checked> 本体选择同步到 DLC <span class="info-icon" title="选择本体 resources 来源时，可同时复制一份到 resources-dlc3">i</span></label>
-            <label class="check"><input id="clearRedundanciesOnApply" type="checkbox"> 应用/导出时清除冗余 <span class="info-icon" title="处理冲突后一并删除编号副本，不保留为冗余">i</span></label>
-            <button id="exportJsonBtn">导出选择 JSON</button>
-            <button id="importJsonBtn">导入选择 JSON</button>
+            <label class="check"><input id="autoNextSlot" type="checkbox"> <span data-i18n="ops.autoNext">选择后自动下一个</span> <span class="info-icon" data-i18n-title="ops.autoNextHint" title="开启后，选择来源会自动跳到下一个未选冲突；关闭则停留在当前槽位">i</span></label>
+            <label class="check"><input id="applyVisibleOnly" type="checkbox" checked> <span data-i18n="ops.visibleOnly">仅应用当前列表可见项</span> <span class="info-icon" data-i18n-title="ops.visibleOnlyHint" title="默认开启，避免旧选择一起被应用；取消后会应用所有已保存选择">i</span></label>
+            <label class="check"><input id="syncBaseToDlc" type="checkbox" checked> <span data-i18n="ops.syncDlc">本体选择同步到 DLC</span> <span class="info-icon" data-i18n-title="ops.syncDlcHint" title="选择本体 resources 来源时，可同时复制一份到 resources-dlc3">i</span></label>
+            <label class="check"><input id="clearRedundanciesOnApply" type="checkbox"> <span data-i18n="ops.clearRedundancies">应用/导出时清除冗余</span> <span class="info-icon" data-i18n-title="ops.clearRedundanciesHint" title="处理冲突后一并删除编号副本，不保留为冗余">i</span></label>
+            <button id="exportJsonBtn" data-i18n="ops.exportJson">导出选择 JSON</button>
+            <button id="importJsonBtn" data-i18n="ops.importJson">导入选择 JSON</button>
             <input id="importFile" type="file" accept="application/json,.json" hidden>
-            <button id="clearRedundanciesBtn" title="直接清除当前纯冗余槽的编号副本，不处理真实冲突">清除全部冗余</button>
-            <button id="mergeSameContentBtn" title="对内容完全相同的多 Mod 正式文件自动保留一个来源">自动合并同内容</button>
-            <button id="clearAllSelectionsBtn" class="danger">清空所有已选</button>
+            <button id="clearRedundanciesBtn" data-i18n="ops.clearRedundantBtn" data-i18n-title="ops.clearRedundantBtnTitle" title="直接清除当前纯冗余槽的编号副本，不处理真实冲突">清除全部冗余</button>
+            <button id="mergeSameContentBtn" data-i18n="ops.mergeSameContent" data-i18n-title="ops.mergeSameContentTitle" title="对内容完全相同的多 Mod 正式文件自动保留一个来源">自动合并同内容</button>
+            <button id="clearAllSelectionsBtn" class="danger" data-i18n="ops.clearAllSelections">清空所有已选</button>
           </div>
         </details>
       </details>
@@ -76,32 +84,32 @@
   <section class="workspace">
     <aside class="sidebar panel">
       <div class="sidebar-tools">
-        <input id="searchBox" type="search" placeholder="搜索角色、道具、路径…">
+        <input id="searchBox" type="search" data-i18n-placeholder="search.placeholder" placeholder="搜索角色、道具、路径…">
         <details class="filter-panel">
-          <summary>筛选选项 <span id="filterCount" class="filter-count"></span></summary>
+          <summary><span data-i18n="filter.title">筛选选项</span> <span id="filterCount" class="filter-count"></span></summary>
           <div class="filter-grid">
-            <select id="categoryFilter"><option value="">全部分类</option></select>
+            <select id="categoryFilter"><option value="" data-i18n="filter.allCategories">全部分类</option></select>
             <select id="typeFilter">
-              <option value="conflicts">待处理项（默认）</option>
-              <option value="">全部类型</option>
-              <option value="redundant_copies">只看冗余副本</option>
-              <option value="backup_only">只看备份回退</option>
-              <option value="backup_compare">只看备份对比</option>
-              <option value="cross_mod_same_namespace">同路径冲突</option>
-              <option value="cross_mod_dlc_override">跨 Mod 覆盖冲突</option>
-              <option value="intra_mod_dlc_fallback">同 Mod 回退</option>
-              <option value="intra_mod_override">同 Mod 覆盖</option>
+              <option value="conflicts" data-i18n="filter.typeDefault">待处理项（默认）</option>
+              <option value="" data-i18n="filter.typeAll">全部类型</option>
+              <option value="redundant_copies" data-i18n="filter.typeRedundant">只看冗余副本</option>
+              <option value="backup_only" data-i18n="filter.typeBackupOnly">只看备份回退</option>
+              <option value="backup_compare" data-i18n="filter.typeBackupCompare">只看备份对比</option>
+              <option value="cross_mod_same_namespace" data-i18n="filter.typeCrossSame">同路径冲突</option>
+              <option value="cross_mod_dlc_override" data-i18n="filter.typeCrossDlc">跨 Mod 覆盖冲突</option>
+              <option value="intra_mod_dlc_fallback" data-i18n="filter.typeIntraFallback">同 Mod 回退</option>
+              <option value="intra_mod_override" data-i18n="filter.typeIntraOverride">同 Mod 覆盖</option>
             </select>
             <select id="compatibilityFilter">
-              <option value="">全部兼容性状态</option>
-              <option value="selected_issues">当前选择有问题</option>
-              <option value="structure_diff">ANM2 结构差异</option>
-              <option value="dependency_error">依赖错误</option>
-              <option value="dependency_warning">混搭提示</option>
-              <option value="crop_warning">裁切提示</option>
+              <option value="" data-i18n="filter.allCompat">全部兼容性状态</option>
+              <option value="selected_issues" data-i18n="filter.compatSelectedIssues">当前选择有问题</option>
+              <option value="structure_diff" data-i18n="filter.compatStructure">ANM2 结构差异</option>
+              <option value="dependency_error" data-i18n="filter.compatDependencyError">依赖错误</option>
+              <option value="dependency_warning" data-i18n="filter.compatDependencyWarning">混搭提示</option>
+              <option value="crop_warning" data-i18n="filter.compatCrop">裁切提示</option>
             </select>
-            <label class="check"><input id="onlyUnselected" type="checkbox"> 只看未选择</label>
-            <label class="check" title="多个 Mod 正式文件哈希相同，仅路径不同"><input id="hideSameContent" type="checkbox" checked> 隐藏同内容冲突 <span class="info-icon" title="仅隐藏内容完全相同的多 Mod 正式文件重复，可自动合并">i</span></label>
+            <label class="check"><input id="onlyUnselected" type="checkbox"> <span data-i18n="filter.onlyUnselected">只看未选择</span></label>
+            <label class="check" data-i18n-title="filter.hideSameContentTitle" title="多个 Mod 正式文件哈希相同，仅路径不同"><input id="hideSameContent" type="checkbox" checked> <span data-i18n="filter.hideSameContent">隐藏同内容冲突</span> <span class="info-icon" data-i18n-title="filter.hideSameContentHint" title="仅隐藏内容完全相同的多 Mod 正式文件重复，可自动合并">i</span></label>
           </div>
         </details>
       </div>
@@ -109,36 +117,37 @@
     </aside>
 
     <main id="detailPanel" class="detail panel">
-      <div class="empty-state">请先设置路径并扫描 Mod 目录。</div>
+      <div class="empty-state" data-i18n="empty.scanFirst">请先设置路径并扫描 Mod 目录。</div>
     </main>
   </section>
 
   <div id="operationProgress" class="operation-progress hidden" role="status" aria-live="polite">
     <div class="operation-progress-head">
-      <span id="operationLabel">正在准备…</span>
+      <span id="operationLabel" data-i18n="progress.preparing">正在准备…</span>
       <span id="operationPercent">0%</span>
     </div>
     <progress id="progressBar" max="100" value="0"></progress>
   </div>
 
   <footer class="action-bar">
-    <button id="applyModsBtn">直接应用</button>
-    <button id="exportModsBtn" class="primary">导出整理后的 Mod 文件夹</button>
+    <button id="applyModsBtn" data-i18n="action.apply">直接应用</button>
+    <button id="exportModsBtn" class="primary" data-i18n="action.export">导出整理后的 Mod 文件夹</button>
   </footer>
 
   <div id="imageModal" class="image-modal hidden">
     <div class="modal-toolbar">
-      <button id="zoomOut" title="缩小">−</button>
+      <button id="zoomOut" data-i18n="modal.zoomOut" data-i18n-title="modal.zoomOut" title="缩小">−</button>
       <span id="zoomLabel">100%</span>
-      <button id="zoomIn" title="放大">+</button>
-      <button id="zoomFit">适应</button>
-      <button id="zoomActual">1:1</button>
-      <button id="toggleWhiteBg">白底</button>
+      <button id="zoomIn" data-i18n="modal.zoomIn" data-i18n-title="modal.zoomIn" title="放大">+</button>
+      <button id="zoomFit" data-i18n="modal.fit">适应</button>
+      <button id="zoomActual" data-i18n="modal.actual">1:1</button>
+      <button id="toggleWhiteBg" data-i18n="modal.whiteBg">白底</button>
     </div>
-    <button id="closeImageModal" class="modal-close" aria-label="关闭">×</button>
-    <div id="modalViewport" class="modal-viewport"><img id="modalImage" alt="放大预览"></div>
+    <button id="closeImageModal" class="modal-close" data-i18n-aria-label="modal.close" aria-label="关闭">×</button>
+    <div id="modalViewport" class="modal-viewport"><img id="modalImage" data-i18n-alt="modal.previewAlt" alt="放大预览"></div>
   </div>
   <div id="toast" class="toast hidden"></div>
-  <script src="/static/app.js?v=42"></script>
+  <script src="/static/i18n.js?v=1"></script>
+  <script src="/static/app.js?v=43"></script>
 </body>
 </html>

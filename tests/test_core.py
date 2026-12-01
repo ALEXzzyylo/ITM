@@ -292,9 +292,9 @@ class ScannerExportTests(unittest.TestCase):
             self.select_first_mods(result),
             progress_callback=lambda stage, current, total: progress.append((stage, current, total)),
         )
-        self.assertTrue(any(stage == "正在复制 Mod 文件夹" for stage, _, _ in progress))
-        self.assertTrue(any(stage == "正在应用资源选择" for stage, _, _ in progress))
-        self.assertEqual(progress[-1][0:2], ("正在应用资源选择", 1))
+        self.assertTrue(any(stage == "copy" for stage, _, _ in progress))
+        self.assertTrue(any(stage == "apply" for stage, _, _ in progress))
+        self.assertEqual(progress[-1][0:2], ("apply", 1))
 
     def test_copy_only_sources_are_redundancy_not_conflicts(self):
         copy_rel = "resources/gfx/items/collectibles/collectibles_001_test (2).png"

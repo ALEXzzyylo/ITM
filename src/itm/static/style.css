@@ -101,6 +101,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .operation-grid .check { padding-bottom: 0; }
 .backup-field .check { margin-top: 7px; padding-bottom: 0; }
 .field label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; margin-bottom: 5px; }
+.field > select { width: 100%; }
 .info-icon {
   display: inline-flex;
   align-items: center;

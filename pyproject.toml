@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "itm"
-version = "0.1.0b1"
+version = "0.1.0b2"
 description = "ITM (Isaac Texture Manager) - The Binding of Isaac appearance resource conflict organizer"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -20,4 +20,4 @@ itm = "itm.app:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-itm = ["static/*"]
+itm = ["static/*", "static/locales/*"]

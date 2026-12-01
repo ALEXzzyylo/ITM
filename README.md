@@ -8,9 +8,11 @@
 
 Windows 原生桌面程序 · 逐文件选择来源 · ANM2 动画混搭 · 本地运行
 
-**当前版本：0.1.0 Beta 1**
+**当前版本：0.1.0 Beta 2**
 
 </div>
+
+简体中文 | [English](README_EN.md)
 
 ---
 
@@ -128,19 +130,23 @@ ITM 会读取 Isaac 日志中的 Mod 加载顺序，并结合 DLC / 本体命名
 
 ## 安装与首次启动
 
-GitHub Beta 发布包通常包含：
+GitHub Beta 发布包是一个 ZIP，包含：
 
 - `ITM.exe`
-- `ITM.ico`
-- `ITM_vanilla_resources.zip`
+- `locales/`：外置语言包文件夹
 
-将文件放在同一个文件夹中，然后运行 `ITM.exe`。
+解压到同一个文件夹中，然后运行 `ITM.exe`。`locales/` 可以直接打开编辑或新增语言文件。
 
-`ITM_vanilla_resources.zip` 用于建立原版资源分类数据库。首次扫描会自动解压到程序旁的 `data/vanilla_resources/`，因此第一次扫描可能较慢。
+可选文件：
+
+- `ITM.ico`：程序图标，用于创建快捷方式。
+- `ITM_vanilla_resources.zip`：原版资源包，用于建立分类数据库。体积较大，不随默认下载包附带，需要时放在 `ITM.exe` 旁即可。首次扫描会自动解压到程序旁的 `data/vanilla_resources/`，因此第一次扫描可能较慢。
 
 ### 只使用 EXE
 
 只复制 `ITM.exe` 也可以启动，但需要在“高级设置 → 原版资源包 / 已解包目录”中手动指定原版资源。未指定时，Mod 冲突扫描仍可进行，但原版分类、语义分组和原版预览会受到限制。
+
+不复制 `locales/` 时，程序会使用内置语言包兜底，界面仍可正常使用，但无法在外置文件夹中修改或新增语言。
 
 ### 原版资源目录结构
 
@@ -251,6 +257,21 @@ ITM_vanilla_resources.zip
 
 ---
 
+## 界面语言
+
+- 默认跟随系统语言，目前内置 English 和简体中文。
+- 程序旁的 `locales/` 文件夹是外置语言包，优先于内置版本加载。
+- 语言包是普通 JSON，可以直接编辑，也可以新增其他语言。
+- 新增语言：复制 `locales/en.json` 为 `locales/ja.json`，修改 `_meta.nativeName`（语言下拉中的显示名），翻译内容后重启 ITM，即可在“高级设置 → 语言”中选择。
+- 外置文件缺失或缺少某些 key 时，会回退到内置版本或英语，不会影响启动。
+- 可在“高级设置 → 语言”中手动切换，选择会保存到本地配置。
+- 只翻译界面文案、按钮、提示和对话框；Mod 名称、资源路径、分组名和游戏内资源名保持原样。
+- 后端错误提示与操作进度使用同一套语言包。
+
+源码中的内置语言包位于 `src/itm/static/locales/`，构建自用版时会同时复制到 `dist/selfuse/locales/`。
+
+---
+
 ## ANM2 混搭说明
 
 进入 ANM2 资源槽后，点击“混搭模式”。
@@ -332,7 +353,7 @@ python -m itm --headless
 ITM 分为两个目录：
 
 - `dist/selfuse/`：自用版，保留 `data/` 缓存，用于日常开发和个人测试。
-- `dist/release/`：发布版，只包含 `ITM.exe`、`ITM.ico` 和 `ITM_vanilla_resources.zip`。
+- `dist/release/`：发布版，包含 `ITM.exe`、`locales/`，以及可选的 `ITM.ico`。
 
 ### 构建自用版
 
@@ -356,7 +377,7 @@ dist/selfuse/ITM.exe
 release.bat
 ```
 
-脚本会要求确认，然后从 `dist/selfuse/` 复制发布文件到 `dist/release/`。`ITM.exe` 必带，`ITM.ico` 和 `ITM_vanilla_resources.zip` 如果存在就会一起复制；不会复制 `data/`。
+脚本会要求确认，然后从 `dist/selfuse/` 复制发布文件到 `dist/release/`。`ITM.exe` 必带，`locales/` 和 `ITM.ico` 如果存在就会一起复制；不会复制 `data/`。原版资源包体积较大，不进入发布目录。
 
 构建产物、虚拟环境、缓存和本地数据都被 `.gitignore` 排除，不应提交到仓库。
 
@@ -374,7 +395,13 @@ ITM/
 │  ├─ anm2.py                   # ANM2 预览描述
 │  ├─ anm2_profile.py           # ANM2 结构与裁切分析
 │  ├─ compat.py                 # 选择预检
-│  └─ static/                   # HTML / CSS / JavaScript 界面
+│  ├─ i18n.py                   # 后端语言包加载与翻译
+│  └─ static/
+│     ├─ index.html             # 界面结构
+│     ├─ style.css              # 界面样式
+│     ├─ app.js                 # 界面逻辑
+│     ├─ i18n.js                # 前端语言加载与查表
+│     └─ locales/               # 内置语言包（构建时复制到程序旁 locales/）
 ├─ tests/                       # 自动化测试
 ├─ icon.svg                     # 矢量图标源文件
 ├─ icon.ico                     # Windows 多尺寸图标
@@ -383,7 +410,8 @@ ITM/
 ├─ release.bat                  # 从已测试自用版生成发布版
 ├─ make_release.py              # 发布复制与校验脚本
 ├─ pyproject.toml               # Python 包配置
-├─ README.md
+├─ README.md                    # 中文说明
+└─ README_EN.md                 # English documentation
 ```
 
 ---

@@ -10,6 +10,8 @@ from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Optional
 
+from .i18n import tr
+
 VISUAL_EXTS = {".png", ".anm2", ".jpg", ".jpeg"}
 CATALOG_VERSION = 3
 CHARACTER_VARIANT_TOKENS = {
@@ -336,7 +338,7 @@ def classify_asset(path: str, maps: Optional[dict] = None) -> tuple[str, str, st
 
 def ensure_vanilla_roots(game_dir: Path | None, work_dir: Path) -> list[Path]:
     if game_dir is None:
-        raise RuntimeError("请选择原版资源包/已解包目录，或选择游戏目录以自动解包。")
+        raise RuntimeError(tr("backend.catalog.pickVanilla"))
     roots = []
     for name in ("resources", "resources-dlc3"):
         root = game_dir / name
@@ -347,7 +349,7 @@ def ensure_vanilla_roots(game_dir: Path | None, work_dir: Path) -> list[Path]:
 
     extractor = game_dir / "tools" / "ResourceExtractor" / "ResourceExtractor.exe"
     if not extractor.exists():
-        raise RuntimeError("未找到已解包资源，也未找到官方 ResourceExtractor。")
+        raise RuntimeError(tr("backend.catalog.extractorMissing"))
     output = work_dir / "vanilla_resources"
     output.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -360,7 +362,7 @@ def ensure_vanilla_roots(game_dir: Path | None, work_dir: Path) -> list[Path]:
         if (root / "gfx").exists():
             roots.append(root)
     if not roots:
-        raise RuntimeError("ResourceExtractor 完成，但未找到 resources/gfx。")
+        raise RuntimeError(tr("backend.catalog.extractNoGfx"))
     return roots
 
 
@@ -372,7 +374,7 @@ def build_catalog(game_dir: Path | None, db_path: Path, work_dir: Path, vanilla_
             if (root / "gfx").exists():
                 roots.append(root)
         if not roots:
-            raise RuntimeError("已解包资源目录中未找到 resources/gfx 或 resources-dlc3/gfx。")
+            raise RuntimeError(tr("backend.catalog.gfxMissing"))
     else:
         roots = ensure_vanilla_roots(game_dir, work_dir)
     maps = _parse_xml_maps(roots)

@@ -8,6 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable
 
+from .i18n import tr
 from .scanner import ScanResult, canonical_logical_path, find_gfx_root, logical_path
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -118,7 +119,7 @@ def _apply_selections(
 
     def write_anm2_mix(base_source: dict, recipe: dict, logical: str, slot: dict):
         if base_source.get("is_vanilla") or base_source.get("is_copy"):
-            raise RuntimeError("混搭基础来源必须是 Mod 正式文件")
+            raise RuntimeError(tr("backend.error.mixBaseMustBeMod"))
         mod_name = base_source.get("target_mod", base_source["mods"][0])
         original_rel = base_source.get("target_rel", base_source["original_rel"])
         prefix = original_rel.split("/", 1)[0]
@@ -130,10 +131,10 @@ def _apply_selections(
             chosen_id = recipe.get("sheet_sources", {}).get(sheet_id, base_source["id"])
             chosen = next((source for source in slot["sources"] if source["id"] == chosen_id), None)
             if not chosen:
-                raise RuntimeError(f"混搭来源无效：表 {sheet_id} -> {chosen_id}")
+                raise RuntimeError(tr("backend.error.mixSourceInvalid", sheet=sheet_id, source=chosen_id))
             sheet_info = next((item for item in chosen.get("spritesheets", []) if item.get("id") == sheet_id), None)
             if not sheet_info or not sheet_info.get("exists"):
-                raise RuntimeError(f"来源缺少精灵表 {sheet_id}：{chosen['label']}")
+                raise RuntimeError(tr("backend.error.mixSourceMissingSheet", sheet=sheet_id, label=chosen["label"]))
             source_image = Path(sheet_info["path"])
             mix_dir.mkdir(parents=True, exist_ok=True)
             safe_id = re.sub(r"[^A-Za-z0-9_.-]+", "_", sheet_id) or "sheet"
@@ -153,25 +154,25 @@ def _apply_selections(
             if slot.get("conflict_type") == "redundant_copies" and logical not in selections:
                 selected.append((logical, slot))
     for index, (logical, slot) in enumerate(selected, start=1):
-        _report(progress_callback, "正在应用资源选择", index - 1, len(selected))
+        _report(progress_callback, "apply", index - 1, len(selected))
         source_id = selections.get(logical, "__remove_copies__")
         if source_id == "__remove_copies__":
             remove_copies(logical)
         elif source_id == "__mix_anm2__":
             recipe = mixes.get(logical)
             if not recipe:
-                raise RuntimeError(f"缺少混搭配方：{logical}")
+                raise RuntimeError(tr("backend.error.mixRecipeMissing", path=logical))
             base_source = next((source for source in slot["sources"] if source["id"] == recipe.get("base_source_id")), None)
             if not base_source:
                 stale_sources.append({"path": logical, "source_id": recipe.get("base_source_id", "")})
-                _report(progress_callback, "正在应用资源选择", index, len(selected))
+                _report(progress_callback, "apply", index, len(selected))
                 continue
             write_anm2_mix(base_source, recipe, logical, slot)
         else:
             source = next((s for s in slot["sources"] if s["id"] == source_id), None)
             if not source:
                 stale_sources.append({"path": logical, "source_id": source_id})
-                _report(progress_callback, "正在应用资源选择", index, len(selected))
+                _report(progress_callback, "apply", index, len(selected))
                 continue
             remove_logical(logical, Path(source["file"]))
             if not source["is_vanilla"]:
@@ -199,7 +200,7 @@ def _apply_selections(
                         copy_source(dep_source, prefix + dep, dep_logical, mod_name, slot)
         if clear_copies and slot.get("has_copies"):
             remove_copies(logical)
-        _report(progress_callback, "正在应用资源选择", index, len(selected))
+        _report(progress_callback, "apply", index, len(selected))
 
     return {
         "copied": copied,
@@ -223,9 +224,9 @@ def export_cleaned_mods(
     mixes: dict | None = None,
 ) -> dict:
     if output_dir.exists():
-        raise RuntimeError(f"输出目录已存在：{output_dir}")
+        raise RuntimeError(tr("backend.error.outputExists", path=output_dir))
     output_dir.parent.mkdir(parents=True, exist_ok=True)
-    _copy_tree(mods_dir, output_dir, "正在复制 Mod 文件夹", progress_callback)
+    _copy_tree(mods_dir, output_dir, "copy", progress_callback)
     result = _apply_selections(mods_dir, output_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes)
     manifest = {
         "source_mods": str(mods_dir),
@@ -252,9 +253,9 @@ def apply_cleaned_mods(
 ) -> dict:
     if backup_dir:
         if backup_dir.exists():
-            raise RuntimeError(f"备份目录已存在：{backup_dir}")
+            raise RuntimeError(tr("backend.error.backupExists", path=backup_dir))
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
-        _copy_tree(mods_dir, backup_dir, "正在备份 Mod 文件夹", progress_callback)
+        _copy_tree(mods_dir, backup_dir, "backup", progress_callback)
     result = _apply_selections(mods_dir, mods_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes)
     return {
         "source_mods": str(mods_dir),

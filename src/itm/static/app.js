@@ -35,7 +35,7 @@ function toast(message, isError = false, top = false) {
 async function api(url, options = {}) {
   const response = await fetch(url, {
     ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    headers: { "Content-Type": "application/json", "X-ITM-Language": I18N.lang || "en", ...(options.headers || {}) },
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
@@ -91,6 +91,7 @@ async function saveRuntimeConfig() {
       body: JSON.stringify({
         backup_dir: $("backupDir").value.trim(),
         backup_enabled: $("backupEnabled").checked,
+        language: $("languageSelect").value,
         ui_options: state.uiOptions,
       }),
     });
@@ -110,9 +111,9 @@ function loadState() {
   } catch (_) {}
 }
 
-async function loadStatus() {
+async function loadStatus(statusArg = null) {
   try {
-    const status = await api("/api/status");
+    const status = statusArg || await api("/api/status");
     if (status.mods_dir) $("modsDir").value = status.mods_dir;
     if (status.vanilla_dir) $("vanillaDir").value = status.vanilla_dir;
     if (status.backup_compare_dir) $("backupCompareDir").value = status.backup_compare_dir;
@@ -130,14 +131,14 @@ async function loadStatus() {
         state.notes = status.notes || {};
         state.mixes = status.mixes || {};
       }
-      $("status").textContent = "就绪";
-      if (status.cache_time) toast("已加载扫描缓存", false, true);
+      $("status").textContent = t("status.ready");
+      if (status.cache_time) toast(t("toast.cacheLoaded"), false, true);
       await loadConflicts();
     } else {
-      $("status").textContent = "未扫描";
+      $("status").textContent = t("status.notScanned");
       $("scanBtn").disabled = false;
       $("statsBar").classList.add("hidden");
-      $("detailPanel").innerHTML = '<div class="empty-state">请先设置路径并扫描 Mod 目录。</div>';
+      $("detailPanel").innerHTML = `<div class="empty-state">${escapeHtml(t("empty.scanFirst"))}</div>`;
     }
   } catch (_) {}
 }
@@ -198,7 +199,7 @@ async function chooseFolder(inputId) {
   try {
     const data = await api("/api/choose_folder", {
       method: "POST",
-      body: JSON.stringify({ title: inputId === "backupDir" ? "选择备份父文件夹" : "选择文件夹" }),
+      body: JSON.stringify({ title: inputId === "backupDir" ? t("backend.dialog.chooseBackupParent") : t("backend.dialog.chooseFolder") }),
     });
     if (data.path) {
       let value = data.path;
@@ -228,14 +229,14 @@ async function scan() {
   const gameDir = inferGameDir(modsDir);
   const vanillaDir = $("vanillaDir").value.trim();
   if (!modsDir) {
-    toast("请先选择 Mod 目录。", true);
+    toast(t("toast.needModsDir"), true);
     return;
   }
   $("scanBtn").disabled = true;
   $("scanSpinner").classList.remove("hidden");
-  $("scanBtnLabel").textContent = "正在扫描…";
+  $("scanBtnLabel").textContent = t("status.scanning");
   $("scanBtn").setAttribute("aria-busy", "true");
-  $("status").textContent = "正在扫描…";
+  $("status").textContent = t("status.scanning");
   try {
     const result = await api("/api/scan", {
       method: "POST",
@@ -257,17 +258,17 @@ async function scan() {
       state.notes = result.status.notes || {};
       state.mixes = result.status.mixes || {};
     }
-    $("status").textContent = "扫描完成";
+    $("status").textContent = t("status.scanDone");
     renderStats(result.stats);
     await loadConflicts();
-    toast("扫描完成。");
+    toast(t("toast.scanDone"));
   } catch (error) {
-    $("status").textContent = "扫描失败";
+    $("status").textContent = t("status.scanFailed");
     toast(error.message, true);
   } finally {
     $("scanBtn").disabled = false;
     $("scanSpinner").classList.add("hidden");
-    $("scanBtnLabel").textContent = "扫描 / 刷新缓存";
+    $("scanBtnLabel").textContent = t("setup.scan");
     $("scanBtn").removeAttribute("aria-busy");
   }
 }
@@ -292,40 +293,42 @@ function renderStats(stats) {
   const visibleGroups = state.groups.length
     ? new Set(($("typeFilter").value === "redundant_copies" ? allSlots.filter((slot) => slot.conflict_type === "redundant_copies") : visibleConflicts).map((slot) => slot.group_key)).size
     : (stats.conflict_groups || 0);
-  $("mergeSameContentBtn").textContent = `自动合并同内容${sameContentCount ? ` (${sameContentCount})` : ""}`;
-  const summary = selectionSummary($("typeFilter").value === "redundant_copies" ? "redundant" : "conflicts");
+  $("mergeSameContentBtn").textContent = sameContentCount
+    ? t("stats.mergeSameContentCount", { n: sameContentCount })
+    : t("stats.mergeSameContent");
+  const isRedundant = $("typeFilter").value === "redundant_copies";
+  const summary = selectionSummary(isRedundant ? "redundant" : "conflicts");
   const selectedTotal = Object.keys(state.selections).length;
-  const modeLabel = $("typeFilter").value === "redundant_copies" ? "冗余" : "冲突";
   const selectionLabel = summary.total === 0
-    ? `无${modeLabel === "冗余" ? "冗余槽" : "未解决冲突"}`
-    : `<b>${summary.selected}/${summary.total}</b>${modeLabel}已选${summary.unresolved ? ` · ${summary.unresolved} 未选` : " · 已完成"}`;
+    ? t(isRedundant ? "stats.noRedundant" : "stats.noUnresolved")
+    : `<b>${summary.selected}/${summary.total}</b> ${t(isRedundant ? "stats.summaryRedundant" : "stats.summaryConflict")}${summary.unresolved ? t("stats.unresolvedSuffix", { n: summary.unresolved }) : t("stats.completeSuffix")}`;
   state.stats = stats || {};
   const detailStats = `
-    <span><b>${stats.mod_dirs ?? 0}</b>Mod</span>
-    <span><b>${stats.visual_files ?? 0}</b>视觉资源</span>
-    <span><b>${visibleGroups}</b>分组</span>
-    <span><b>${backupOnlyCount}</b>备份回退项</span>
-    <span><b>${backupCompareCount}</b>备份对比项</span>
-    <span><b>${stats.vanilla_only_paths ?? 0}</b>仅原版差异</span>
-    <span><b>${stats.source_options ?? 0}</b>来源选项</span>
-    <span><b>${stats.case_variant_paths ?? 0}</b>大小写变体</span>
-    <span><b>${stats.copy_suffix_files ?? 0}</b>复制副本</span>
-    <span><b>${stats.redundant_paths ?? 0}</b>冗余资源组</span>
-    <span><b>${types.cross_mod_same_namespace ?? 0}</b>同路径冲突</span>
-    <span><b>${types.cross_mod_dlc_override ?? 0}</b>跨 Mod 覆盖冲突</span>
-    <span><b>${types.intra_mod_dlc_fallback ?? 0}</b>同 Mod 回退</span>
-    <span><b>${hiddenSameContent}</b>同内容重复（已隐藏）</span>
-    <span><b>${stats.anm2_dependency_errors ?? 0}</b>ANM2 依赖错误</span>
-    <span><b>${stats.anm2_dependency_mixes ?? 0}</b>ANM2 混搭提示</span>
-    <span><b>${stats.anm2_structure_diffs ?? 0}</b>ANM2 结构差异</span>
-    <span><b>${stats.anm2_crop_hints ?? 0}</b>低风险裁切提示</span>
+    <span><b>${stats.mod_dirs ?? 0}</b> ${t("stats.mods", { n: stats.mod_dirs ?? 0 })}</span>
+    <span><b>${stats.visual_files ?? 0}</b> ${t("stats.visualFiles", { n: stats.visual_files ?? 0 })}</span>
+    <span><b>${visibleGroups}</b> ${t("stats.groups", { n: visibleGroups })}</span>
+    <span><b>${backupOnlyCount}</b> ${t("stats.backupOnly", { n: backupOnlyCount })}</span>
+    <span><b>${backupCompareCount}</b> ${t("stats.backupCompare", { n: backupCompareCount })}</span>
+    <span><b>${stats.vanilla_only_paths ?? 0}</b> ${t("stats.vanillaOnly", { n: stats.vanilla_only_paths ?? 0 })}</span>
+    <span><b>${stats.source_options ?? 0}</b> ${t("stats.sourceOptions", { n: stats.source_options ?? 0 })}</span>
+    <span><b>${stats.case_variant_paths ?? 0}</b> ${t("stats.caseVariants", { n: stats.case_variant_paths ?? 0 })}</span>
+    <span><b>${stats.copy_suffix_files ?? 0}</b> ${t("stats.copyFiles", { n: stats.copy_suffix_files ?? 0 })}</span>
+    <span><b>${stats.redundant_paths ?? 0}</b> ${t("stats.redundantGroups", { n: stats.redundant_paths ?? 0 })}</span>
+    <span><b>${types.cross_mod_same_namespace ?? 0}</b> ${t("stats.samePath", { n: types.cross_mod_same_namespace ?? 0 })}</span>
+    <span><b>${types.cross_mod_dlc_override ?? 0}</b> ${t("stats.crossDlc", { n: types.cross_mod_dlc_override ?? 0 })}</span>
+    <span><b>${types.intra_mod_dlc_fallback ?? 0}</b> ${t("stats.intraFallback", { n: types.intra_mod_dlc_fallback ?? 0 })}</span>
+    <span><b>${hiddenSameContent}</b> ${t("stats.hiddenSameContent", { n: hiddenSameContent })}</span>
+    <span><b>${stats.anm2_dependency_errors ?? 0}</b> ${t("stats.anm2DepErrors", { n: stats.anm2_dependency_errors ?? 0 })}</span>
+    <span><b>${stats.anm2_dependency_mixes ?? 0}</b> ${t("stats.anm2MixHints", { n: stats.anm2_dependency_mixes ?? 0 })}</span>
+    <span><b>${stats.anm2_structure_diffs ?? 0}</b> ${t("stats.anm2StructureDiffs", { n: stats.anm2_structure_diffs ?? 0 })}</span>
+    <span><b>${stats.anm2_crop_hints ?? 0}</b> ${t("stats.anm2CropHints", { n: stats.anm2_crop_hints ?? 0 })}</span>
   `;
   bar.innerHTML = `
     <div class="stats-primary">
       <span class="selection-summary ${summary.unresolved ? "attention" : "complete"}">${selectionLabel}</span>
-      <span><b>${selectedTotal}</b>已选</span>
-      <span><b>${realConflicts}</b>真实冲突</span>
-      <span><b>${visibleGroups}</b>分组</span>
+      <span><b>${selectedTotal}</b> ${t("stats.selected", { n: selectedTotal })}</span>
+      <span><b>${realConflicts}</b> ${t("stats.realConflicts", { n: realConflicts })}</span>
+      <span><b>${visibleGroups}</b> ${t("stats.groups", { n: visibleGroups })}</span>
     </div>
     <div class="stats-details">${detailStats}</div>
   `;
@@ -339,7 +342,7 @@ async function loadConflicts() {
   pruneInvalidSelections();
   renderStats(state.stats);
   const categories = [...new Set(state.groups.map((g) => g.category))].sort();
-  $("categoryFilter").innerHTML = '<option value="">全部分类</option>' +
+  $("categoryFilter").innerHTML = `<option value="">${escapeHtml(t("filter.allCategories"))}</option>` +
     categories.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
   renderGroupList();
   const first = filteredGroups()[0]?.group_key || null;
@@ -428,10 +431,10 @@ function renderGroupList() {
     const complete = selectedCount === completionSlots.length && selectedCount > 0;
     return `<button class="group-item ${group.group_key === state.activeGroup ? "active" : ""} ${selectedCount ? "has-selection" : ""} ${complete ? "complete" : ""}" data-group="${escapeHtml(group.group_key)}">
       <span class="title">${escapeHtml(group.title)}</span>
-      <span class="meta">${escapeHtml(group.category)} · ${completionSlots.length} 个资源槽</span>
-      <span class="selection-state">${complete ? "✓ 全部已选" : selectedCount ? `已选 ${selectedCount}/${completionSlots.length}` : "未选择"}</span>
+      <span class="meta">${escapeHtml(group.category)} · ${escapeHtml(t("group.slotCount", { n: completionSlots.length }))}</span>
+      <span class="selection-state">${complete ? t("group.allSelected") : selectedCount ? escapeHtml(t("group.selectedCount", { selected: selectedCount, total: completionSlots.length })) : escapeHtml(t("group.noneSelected"))}</span>
     </button>`;
-  }).join("") || '<div class="empty-state">没有匹配的分组。</div>';
+  }).join("") || `<div class="empty-state">${escapeHtml(t("group.empty"))}</div>`;
 }
 
 function selectGroup(groupKey) {
@@ -448,7 +451,7 @@ function jumpToSlot(path) {
     .flatMap((group) => group.slots.map((slot) => ({ group, slot })))
     .find((item) => item.slot.path === path);
   if (!target) {
-    toast("关联资源不在当前扫描结果中。", true);
+    toast(t("detail.jumpMissing"), true);
     return;
   }
   state.activeGroup = target.group.group_key;
@@ -456,6 +459,14 @@ function jumpToSlot(path) {
   state.detailOverridePath = target.slot.path;
   renderGroupList();
   renderDetail(false, true, target.slot.path);
+}
+
+function displaySourceLabel(source) {
+  if (source.is_vanilla) return t("source.vanilla");
+  let label = source.label || "";
+  if (source.is_backup && label.startsWith("备份/")) label = t("source.backupPrefix") + label.slice(3);
+  if (source.matches_vanilla) label = label.replace("（与原版相同）", "").trim();
+  return label;
 }
 
 function sourceCard(slot, source) {
@@ -471,16 +482,16 @@ function sourceCard(slot, source) {
   ).join("");
   const media = source.anm2_path
     ? `<div class="anm2-preview" data-path="${escapeHtml(source.anm2_path)}" data-mode="sheets">
-        <div class="preview-mode"><button type="button" data-preview-mode="sheets" class="active">贴图</button><button type="button" data-preview-mode="animation">循环动画</button><button type="button" data-preview-speed>0.5×</button></div>
-        <div class="anm2-sheets">${previews || '<span class="hash">无贴图</span>'}</div>
-        <div class="anm2-stage hidden"><select data-animation-select aria-label="选择预览动画"></select><canvas width="180" height="180"></canvas><span>动画预览</span></div>
+        <div class="preview-mode"><button type="button" data-preview-mode="sheets" class="active">${t("source.sheetTab")}</button><button type="button" data-preview-mode="animation">${t("source.animationTab")}</button><button type="button" data-preview-speed>0.5×</button></div>
+        <div class="anm2-sheets">${previews || `<span class="hash">${t("source.noTextures")}</span>`}</div>
+        <div class="anm2-stage hidden"><select data-animation-select aria-label="${escapeHtml(t("source.chooseAnimation"))}"></select><canvas width="180" height="180"></canvas><span>${t("source.animationPreview")}</span></div>
       </div>`
-    : `<div class="previews">${previews || '<span class="hash">无预览</span>'}</div>`;
+    : `<div class="previews">${previews || `<span class="hash">${t("source.noPreview")}</span>`}</div>`;
   return `<label class="source-card ${selected ? "selected" : ""} ${source.is_effective ? "effective" : ""} ${currentVanilla ? "current" : ""}" data-source-card="${escapeHtml(source.id)}">
     <div class="source-head">
       <input type="radio" name="slot:${escapeHtml(slot.path)}" value="${escapeHtml(source.id)}" ${selected ? "checked" : ""} ${currentVanilla ? "disabled" : ""}>
       <div>
-        <div class="source-title">${escapeHtml(source.label)}${source.is_vanilla ? '<span class="badge vanilla">原版</span>' : ""}${source.is_backup ? '<span class="badge backup">备份可恢复</span>' : ""}${currentVanilla ? '<span class="badge current">当前状态</span>' : ""}${source.is_effective ? '<span class="badge effective">当前生效</span>' : ""}${restoreIssueCount ? '<span class="badge info">恢复前检查</span>' : ""}${dependencyErrors.length ? '<span class="badge error">依赖错误</span>' : ""}${dependencyInfos.some((issue) => issue.code === "cross_mod_dependency") ? '<span class="badge info">混搭提示</span>' : ""}${hasStructureDiff && !source.is_backup ? '<span class="badge info">结构差异</span>' : ""}${source.matches_vanilla ? '<span class="badge vanilla">同原版</span>' : ""}${source.is_copy ? '<span class="badge copy">副本</span>' : ""}${slot.dlc_priority_source === source.id ? '<span class="badge dlc-priority">DLC 优先</span>' : ""}</div>
+        <div class="source-title">${escapeHtml(displaySourceLabel(source))}${source.is_vanilla ? `<span class="badge vanilla">${t("source.vanilla")}</span>` : ""}${source.is_backup ? `<span class="badge backup">${t("source.backupRecoverable")}</span>` : ""}${currentVanilla ? `<span class="badge current">${t("source.currentState")}</span>` : ""}${source.is_effective ? `<span class="badge effective">${t("source.effective")}</span>` : ""}${restoreIssueCount ? `<span class="badge info">${t("source.restoreCheck")}</span>` : ""}${dependencyErrors.length ? `<span class="badge error">${t("source.dependencyError")}</span>` : ""}${dependencyInfos.some((issue) => issue.code === "cross_mod_dependency") ? `<span class="badge info">${t("source.mixHint")}</span>` : ""}${hasStructureDiff && !source.is_backup ? `<span class="badge info">${t("source.structureDiff")}</span>` : ""}${source.matches_vanilla ? `<span class="badge vanilla">${t("source.sameAsVanilla")}</span>` : ""}${source.is_copy ? `<span class="badge copy">${t("source.copy")}</span>` : ""}${slot.dlc_priority_source === source.id ? `<span class="badge dlc-priority">${t("source.dlcPriority")}</span>` : ""}</div>
         <div class="hash">${escapeHtml((source.hash || "").slice(0, 16))}</div>
         <div class="hash">${escapeHtml(source.original_rel || "")}</div>
       </div>
@@ -493,7 +504,7 @@ function loadPreviewImage(path) {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("图片加载失败"));
+    img.onerror = () => reject(new Error(t("preview.imageLoadFailed")));
     img.src = `/api/image?path=${encodeURIComponent(path)}`;
   });
 }
@@ -509,7 +520,7 @@ async function renderAnm2Preview(element, descOverride = null) {
     ).join("");
     const requestedAnimation = element.dataset.animationName || desc.default_animation;
     const animation = desc.animations.find((item) => item.name === requestedAnimation) || desc.animations[0];
-    if (!animation) throw new Error("没有可播放动画");
+    if (!animation) throw new Error(t("preview.noAnimation"));
     animationSelect.value = animation.name;
     element.dataset.animationName = animation.name;
     const layerMap = Object.fromEntries(desc.layers.map((layer) => [layer.id, layer]));
@@ -545,7 +556,12 @@ async function renderAnm2Preview(element, descOverride = null) {
     ctx.imageSmoothingEnabled = false;
     const runId = String(performance.now());
     element.dataset.runId = runId;
-    label.textContent = `${animation.name || "动画预览"} · ${animation.tracks.length}层/${usedSheets.size}表 · ${speed}×`;
+    label.textContent = t("preview.animationLabelFormat", {
+      name: animation.name || t("source.animationPreview"),
+      layers: animation.tracks.length,
+      sheets: usedSheets.size,
+      speed,
+    });
     element.dataset.loaded = "true";
     const start = performance.now();
     const duration = Math.max(...animation.tracks.map((track) =>
@@ -602,7 +618,7 @@ async function renderAnm2Preview(element, descOverride = null) {
     }
     requestAnimationFrame(draw);
   } catch (error) {
-    label.textContent = `无法预览：${error.message}`;
+    label.textContent = t("preview.failed", { error: error.message });
   }
 }
 
@@ -665,7 +681,7 @@ function startMixMode(slot) {
   const recipe = ensureMixRecipe(slot);
   state.mixSlotPath = slot.path;
   state.mixActiveSheet = (mixBaseSource(slot)?.spritesheets || [])[0]?.id || null;
-  if (!recipe.base_source_id) toast("没有可用作基础的 ANM2 来源。", true);
+  if (!recipe.base_source_id) toast(t("mix.noBaseSource"), true);
   renderDetail();
 }
 
@@ -675,7 +691,7 @@ function assignMixSource(slot, sourceId) {
   if (!source || sheetId === null) return;
   const sheet = (source.spritesheets || []).find((item) => item.id === sheetId && item.exists);
   if (!sheet) {
-    toast(`来源“${source.label}”缺少精灵表 ${sheetId}。`, true);
+    toast(t("mix.sourceMissingSheet", { label: displaySourceLabel(source), id: sheetId }), true);
     return;
   }
   const recipe = ensureMixRecipe(slot);
@@ -688,13 +704,13 @@ function finishMixMode(slot) {
   const recipe = ensureMixRecipe(slot);
   const base = slot.sources.find((source) => source.id === recipe.base_source_id);
   if (!base || base.is_vanilla || base.is_copy) {
-    toast("必须选择一个 Mod 正式 ANM2 作为基础结构。", true);
+    toast(t("mix.baseMustBeMod"), true);
     return;
   }
   for (const sheet of base.spritesheets || []) {
     const source = slot.sources.find((item) => item.id === recipe.sheet_sources[sheet.id]);
     if (!source || !(source.spritesheets || []).some((item) => item.id === sheet.id && item.exists)) {
-      toast(`精灵表 ${sheet.id} 尚未选择有效来源。`, true);
+      toast(t("mix.sheetNeedsSource", { id: sheet.id }), true);
       return;
     }
   }
@@ -704,7 +720,7 @@ function finishMixMode(slot) {
   saveState();
   renderGroupList();
   renderDetail();
-  toast("混搭配方已保存，应用或导出时才会合成。");
+  toast(t("mix.recipeSaved"));
 }
 
 function renderMixPanel(slot) {
@@ -714,33 +730,33 @@ function renderMixPanel(slot) {
   const activeSheet = sheets.find((sheet) => sheet.id === state.mixActiveSheet) || sheets[0];
   return `
     <div class="mix-panel">
-      <div class="mix-warning">⚠ 实验性 ANM2 混搭：结构来自基础 ANM2，每个精灵表可独立选择来源。配置错误可能导致图层缺失或显示异常。</div>
+      <div class="mix-warning">${t("mix.experimentalWarning")}</div>
       <div class="mix-tabs">
-        ${sheets.map((sheet) => `<button type="button" data-mix-sheet="${escapeHtml(sheet.id)}" class="${sheet.id === activeSheet?.id ? "active" : ""}">表 ${escapeHtml(sheet.id || "未命名")}</button>`).join("")}
+        ${sheets.map((sheet) => `<button type="button" data-mix-sheet="${escapeHtml(sheet.id)}" class="${sheet.id === activeSheet?.id ? "active" : ""}">${escapeHtml(t("mix.sheetTab", { id: sheet.id || t("mix.unnamedSheet") }))}</button>`).join("")}
       </div>
       ${activeSheet ? `
-        <div class="mix-active-sheet">正在配置精灵表 <b>${escapeHtml(activeSheet.id)}</b> · 点击下方来源预览或按钮进行分配</div>
+        <div class="mix-active-sheet">${t("mix.configuring", { id: `<b>${escapeHtml(activeSheet.id)}</b>` })}</div>
         <div class="mix-source-grid">
           ${slot.sources.map((source) => {
             const sheet = (source.spritesheets || []).find((item) => item.id === activeSheet.id && item.exists);
             const selected = recipe.sheet_sources[activeSheet.id] === source.id;
             return `<button type="button" class="mix-source-card ${selected ? "selected" : ""}" data-mix-source="${escapeHtml(source.id)}" ${sheet ? "" : "disabled"}>
-              ${sheet ? `<img src="/api/image?path=${encodeURIComponent(sheet.path)}" alt="">` : '<span class="hash">缺少此表</span>'}
-              <span class="source-title">${escapeHtml(source.label)}</span>
-              <span class="meta">${selected ? "✓ 当前来源" : sheet ? "点击分配" : "不可用"}</span>
+              ${sheet ? `<img src="/api/image?path=${encodeURIComponent(sheet.path)}" alt="">` : `<span class="hash">${t("mix.missingSheet")}</span>`}
+              <span class="source-title">${escapeHtml(displaySourceLabel(source))}</span>
+              <span class="meta">${selected ? t("mix.currentSource") : sheet ? t("mix.assign") : t("mix.unavailable")}</span>
             </button>`;
           }).join("")}
         </div>
-      ` : '<div class="empty-state">基础 ANM2 没有精灵表。</div>'}
+      ` : `<div class="empty-state">${t("mix.noSheets")}</div>`}
       <div class="mix-preview-row">
         <div class="anm2-preview mix-composite" data-mix-preview>
-          <select data-animation-select aria-label="选择混搭预览动画"></select>
-          <canvas width="180" height="180"></canvas><span>混搭合成预览</span>
+          <select data-animation-select aria-label="${escapeHtml(t("source.chooseAnimation"))}"></select>
+          <canvas width="180" height="180"></canvas><span>${t("mix.compositePreview")}</span>
         </div>
         <div class="mix-actions">
-          <button type="button" data-mix-action="finish" class="primary">保存并关闭混搭</button>
-          <button type="button" data-mix-action="cancel">取消</button>
-          <button type="button" data-mix-action="clear" class="danger">清除配方</button>
+          <button type="button" data-mix-action="finish" class="primary">${t("mix.saveClose")}</button>
+          <button type="button" data-mix-action="cancel">${t("mix.cancel")}</button>
+          <button type="button" data-mix-action="clear" class="danger">${t("mix.clearRecipe")}</button>
         </div>
       </div>
     </div>
@@ -772,7 +788,7 @@ async function setupMixPreview(container, slot) {
     await renderAnm2Preview(element, desc);
   } catch (error) {
     const label = element.querySelector("span");
-    if (label) label.textContent = `混搭预览失败：${error.message}`;
+    if (label) label.textContent = t("preview.mixFailed", { error: error.message });
   }
 }
 
@@ -785,27 +801,30 @@ function renderMixResult(slot) {
     const image = source?.spritesheets?.find((item) => item.id === sheet.id && item.exists);
     return { sheet, source, image };
   });
-  const sheetSummary = sheetResults.map(({ sheet, source }) => `表 ${sheet.id}: ${source?.label || "未选择"}`).join(" · ");
+  const sheetSummary = sheetResults.map(({ sheet, source }) => t("mix.sheetSummaryItem", {
+    id: sheet.id,
+    source: source ? displaySourceLabel(source) : t("mix.notSelected"),
+  })).join(" · ");
   return `
     <div class="mix-result">
-      <div class="mix-result-head"><b>混搭预计结果</b><button type="button" data-mix-action="start">编辑混搭</button></div>
+      <div class="mix-result-head"><b>${t("mix.resultTitle")}</b><button type="button" data-mix-action="start">${t("mix.edit")}</button></div>
       <div class="mix-result-body">
         <div class="anm2-preview mix-composite" data-mix-preview>
-          <select data-animation-select aria-label="选择混搭结果动画"></select>
-          <canvas width="180" height="180"></canvas><span>混搭合成预览</span>
+          <select data-animation-select aria-label="${escapeHtml(t("source.chooseAnimation"))}"></select>
+          <canvas width="180" height="180"></canvas><span>${t("mix.compositePreview")}</span>
         </div>
         <div class="mix-result-meta">
-          <div>基础结构：${escapeHtml(base.label)}</div>
+          <div>${t("mix.baseStructure", { label: escapeHtml(displaySourceLabel(base)) })}</div>
           <div>${escapeHtml(sheetSummary)}</div>
-          <div class="hash">仅保存配方，应用或导出时才会合成文件</div>
+          <div class="hash">${t("mix.recipeOnly")}</div>
         </div>
       </div>
       <div class="mix-result-sheets">
         ${sheetResults.map(({ sheet, source, image }) => `
           <div class="mix-result-sheet">
-            ${image ? `<img src="/api/image?path=${encodeURIComponent(image.path)}" alt="表 ${escapeHtml(sheet.id)}">` : '<span class="hash">无可用图片</span>'}
-            <b>表 ${escapeHtml(sheet.id)}</b>
-            <span>${escapeHtml(source?.label || "未选择")}</span>
+            ${image ? `<img src="/api/image?path=${encodeURIComponent(image.path)}" alt="${escapeHtml(t("mix.sheetTab", { id: sheet.id }))}">` : `<span class="hash">${t("mix.noImage")}</span>`}
+            <b>${escapeHtml(t("mix.sheetTab", { id: sheet.id }))}</b>
+            <span>${escapeHtml(source ? displaySourceLabel(source) : t("mix.notSelected"))}</span>
           </div>
         `).join("")}
       </div>
@@ -822,38 +841,50 @@ function selectedSourceForSlot(slot) {
   return slot.sources.find((source) => source.id === selectedId) || null;
 }
 
+const COMPAT_ISSUE_CODES = new Set([
+  "missing_dependency",
+  "invalid_anm2",
+  "missing_layer_sheet",
+  "missing_animation_layer",
+  "cross_mod_dependency",
+  "crop_out_of_bounds",
+  "structure_diff",
+  "dependency_mix",
+  "missing_mix_base",
+  "missing_mix_sheet",
+]);
+
 function compatibilityIssueInfo(code) {
-  const info = {
-    missing_dependency: ["依赖错误", "找不到 ANM2 引用的贴图，可能无法正常显示。", "请选择带有完整贴图的 ANM2 来源，或补回缺失贴图。"],
-    invalid_anm2: ["依赖错误", "这个 ANM2 无法解析。", "请更换其他 ANM2 来源。"],
-    missing_layer_sheet: ["依赖错误", "ANM2 的图层引用了不存在的精灵表。", "请更换其他 ANM2 来源。"],
-    missing_animation_layer: ["依赖错误", "ANM2 的动画引用了不存在的图层。", "请更换其他 ANM2 来源。"],
-    cross_mod_dependency: ["依赖混搭", "这张贴图来自其他 Mod，已经和当前 ANM2 混用。", "如果游戏显示正常可以保留；建议优先选择同一来源的配套贴图。"],
-    crop_out_of_bounds: ["低风险裁切提示", "动画裁切范围略大于贴图，通常只是边缘裁切。", "一般无需处理；只有实际显示异常时才需要更换来源。"],
-    structure_diff: ["结构差异", "这个 ANM2 与原版相比缺少部分图层或动画。", "如果对应内容没有显示，请改选其他 ANM2 来源或原版。"],
-  };
-  return info[code] || ["兼容性提示", "检测到资源之间可能存在不匹配。", "建议检查关联资源。"];
+  const key = `compat.issue.${COMPAT_ISSUE_CODES.has(code) ? code : "default"}`;
+  return [t(`${key}.title`), t(`${key}.message`), t(`${key}.advice`)];
 }
 
 function sourceCompatibilityIssues(source) {
   const issues = [];
+  const label = displaySourceLabel(source);
   for (const issue of source.dependency_issues || []) {
     const [title, message, advice] = compatibilityIssueInfo(issue.code);
     issues.push({
       code: issue.code,
       severity: ["cross_mod_dependency", "crop_out_of_bounds"].includes(issue.code) ? "info" : "error",
       title,
-      message: `${source.label}：${message}`,
+      message: t("compat.messagePrefix", { label, message }),
       advice,
     });
   }
   const diff = source.structure_diff || {};
   if (diff.missing_layers?.length || diff.missing_animations?.length) {
     const parts = [];
-    if (diff.missing_layers?.length) parts.push(`缺少图层 ${diff.missing_layers.join(", ")}`);
-    if (diff.missing_animations?.length) parts.push(`缺少动画 ${diff.missing_animations.join(", ")}`);
+    if (diff.missing_layers?.length) parts.push(t("compat.missingLayers", { list: diff.missing_layers.join(", ") }));
+    if (diff.missing_animations?.length) parts.push(t("compat.missingAnimations", { list: diff.missing_animations.join(", ") }));
     const [title, , advice] = compatibilityIssueInfo("structure_diff");
-    issues.push({ code: "structure_diff", severity: "info", title, message: `${source.label}：${parts.join("；")}`, advice });
+    issues.push({
+      code: "structure_diff",
+      severity: "info",
+      title,
+      message: t("compat.messagePrefix", { label, message: parts.join(t("compat.partsSeparator")) }),
+      advice,
+    });
   }
   return issues;
 }
@@ -879,15 +910,7 @@ function slotMatchesCompatibilityFilter(slot, filter) {
 }
 
 function renderSlotPreview(group, slot) {
-  const conflictLabels = {
-    cross_mod_same_namespace: "同路径冲突",
-    cross_mod_dlc_override: "跨 Mod 覆盖冲突",
-    intra_mod_dlc_fallback: "同 Mod 回退",
-    intra_mod_override: "同 Mod 覆盖",
-    redundant_copies: "冗余副本",
-    backup_only: "备份回退",
-    backup_compare: "备份对比",
-  };
+  const conflictLabel = slot.conflict_type ? t(`conflict.${slot.conflict_type}`) : t("source.overrides");
   const canMix = slot.path.toLowerCase().endsWith(".anm2") && slot.sources.filter((source) => (source.spritesheets || []).length).length > 1;
   const mixActive = state.mixSlotPath === slot.path;
   const selectedCompatibilityIssues = slotCompatibilityIssues(slot, true).filter((issue) => issue.severity !== "info");
@@ -897,30 +920,30 @@ function renderSlotPreview(group, slot) {
   const relatedPaths = slot.related_paths || [];
   return `
     <div class="slot-head">
-      <h3>${escapeHtml(slot.kind)} ${slot.same_content_only ? '<span class="badge same-content">同内容重复</span>' : `<span class="badge ${escapeHtml(slot.conflict_type || "")}">${escapeHtml(conflictLabels[slot.conflict_type] || "覆盖")}</span>`}${slot.has_copies ? '<span class="badge copy">含副本候选</span>' : ""}${state.selections[slot.path] === "__mix_anm2__" ? '<span class="badge mix">已混搭</span>' : ""}</h3>
+      <h3>${escapeHtml(slot.kind)} ${slot.same_content_only ? `<span class="badge same-content">${t("source.sameContentDup")}</span>` : `<span class="badge ${escapeHtml(slot.conflict_type || "")}">${escapeHtml(conflictLabel)}</span>`}${slot.has_copies ? `<span class="badge copy">${t("source.hasCopies")}</span>` : ""}${state.selections[slot.path] === "__mix_anm2__" ? `<span class="badge mix">${t("detail.mixed")}</span>` : ""}</h3>
       <div class="slot-path">${escapeHtml(slot.path)}</div>
     </div>
     ${selectedCompatibilityIssues.length ? `<div class="compatibility-panel">
-      <div class="compatibility-head">当前选择需要注意</div>
+      <div class="compatibility-head">${t("compat.selectedAttention")}</div>
       ${selectedCompatibilityIssues.slice(0, 6).map((issue) => `<div class="compatibility-item ${issue.severity}">
         <b>${escapeHtml(issue.title)}</b>：${escapeHtml(issue.message)}
         <div class="compatibility-advice">${escapeHtml(issue.advice)}</div>
       </div>`).join("")}
     </div>` : candidateCompatibilityIssues.length ? `<details class="compatibility-candidates">
-      <summary>候选来源中有 ${candidateCompatibilityIssues.length} 条需要处理的问题</summary>
+      <summary>${t("compat.candidateIssues", { n: candidateCompatibilityIssues.length })}</summary>
       ${candidateCompatibilityIssues.slice(0, 8).map((issue) => `<div class="compatibility-item ${issue.severity}"><b>${escapeHtml(issue.title)}</b>：${escapeHtml(issue.message)}</div>`).join("")}
     </details>` : ""}
-    ${infoIssueCount ? `<details class="compatibility-lowrisk"><summary>当前来源有 ${infoIssueCount} 条差异提示</summary>${slotCompatibilityIssues(slot, true).filter((issue) => issue.severity === "info").slice(0, 6).map((issue) => `<div class="hash"><b>${escapeHtml(issue.title)}</b>：${escapeHtml(issue.message)}</div>`).join("")}</details>` : ""}
-    ${cropIssueCount ? `<details class="compatibility-lowrisk"><summary>${cropIssueCount} 条低风险裁切提示</summary><div class="hash">通常只是动画边缘略微超出贴图，不影响游戏就无需处理。</div></details>` : ""}
+    ${infoIssueCount ? `<details class="compatibility-lowrisk"><summary>${t("compat.infoHints", { n: infoIssueCount })}</summary>${slotCompatibilityIssues(slot, true).filter((issue) => issue.severity === "info").slice(0, 6).map((issue) => `<div class="hash"><b>${escapeHtml(issue.title)}</b>：${escapeHtml(issue.message)}</div>`).join("")}</details>` : ""}
+    ${cropIssueCount ? `<details class="compatibility-lowrisk"><summary>${t("compat.cropHints", { n: cropIssueCount })}</summary><div class="hash">${t("compat.cropHintBody")}</div></details>` : ""}
     ${relatedPaths.length ? `<div class="related-resources">
-      <div class="compatibility-head">关联资源</div>
+      <div class="compatibility-head">${t("compat.related")}</div>
       <div class="related-buttons">${relatedPaths.map((path) => `<button type="button" data-jump-slot="${escapeHtml(path)}">${escapeHtml(path)}</button>`).join("")}</div>
     </div>` : ""}
-    ${canMix ? `<div class="mix-toggle"><button type="button" data-mix-action="start" class="${mixActive ? "active" : ""}">⚠ ${mixActive ? "混搭模式已开启" : "混搭模式"}</button><span>实验性：按精灵表独立选择来源</span></div>` : ""}
+    ${canMix ? `<div class="mix-toggle"><button type="button" data-mix-action="start" class="${mixActive ? "active" : ""}">⚠ ${mixActive ? t("compat.mixModeActive") : t("compat.mixMode")}</button><span>${t("compat.mixModeHint")}</span></div>` : ""}
     ${!mixActive && state.selections[slot.path] === "__mix_anm2__" ? renderMixResult(slot) : ""}
     ${mixActive ? renderMixPanel(slot) : `<div class="source-grid">${slot.sources.map((source) => sourceCard(slot, source)).join("")}</div>`}
     <div class="group-note">
-      <textarea data-note-group="${escapeHtml(group.group_key)}" placeholder="本组备注…">${escapeHtml(state.notes[group.group_key] || "")}</textarea>
+      <textarea data-note-group="${escapeHtml(group.group_key)}" placeholder="${escapeHtml(t("detail.notePlaceholder"))}">${escapeHtml(state.notes[group.group_key] || "")}</textarea>
     </div>
   `;
 }
@@ -946,7 +969,7 @@ function renderDetail(preserveScroll = false, centerActive = false, forceSlotPat
   const previousListScroll = preserveScroll ? (panel.querySelector(".slot-list")?.scrollTop || 0) : 0;
   const previousPreviewScroll = preserveScroll ? (panel.querySelector(".slot-preview")?.scrollTop || 0) : 0;
   if (!group) {
-    panel.innerHTML = '<div class="empty-state">没有冲突分组。</div>';
+    panel.innerHTML = `<div class="empty-state">${escapeHtml(t("detail.noConflicts"))}</div>`;
     return;
   }
   const slots = visibleSlots(group);
@@ -963,9 +986,9 @@ function renderDetail(preserveScroll = false, centerActive = false, forceSlotPat
     const selected = state.selections[slot.path];
     const issueCount = slotCompatibilityIssues(slot, true).filter((issue) => issue.severity !== "info").length;
     return `<button class="slot-item ${slot.path === state.activeSlotPath ? "active" : ""} ${selected ? "selected" : ""}" data-slot="${escapeHtml(slot.path)}">
-      <span class="title">${selected ? "✓ " : ""}${escapeHtml(slot.kind)}${issueCount ? ` <span class="badge warning">${issueCount} 项注意</span>` : ""}</span>
+      <span class="title">${selected ? "✓ " : ""}${escapeHtml(slot.kind)}${issueCount ? ` <span class="badge warning">${escapeHtml(t("detail.issueCount", { n: issueCount }))}</span>` : ""}</span>
       <span class="meta">${escapeHtml(slot.path)}</span>
-      <span class="meta">${selected === "__mix_anm2__" ? "已混搭" : selected ? "已选择" : "未选择"} · ${slot.sources.length} 个来源</span>
+      <span class="meta">${selected === "__mix_anm2__" ? t("detail.mixed") : selected ? t("detail.selected") : t("detail.unselected")} · ${escapeHtml(t("detail.sourceCount", { n: slot.sources.length }))}</span>
     </button>`;
   }).join("");
   panel.innerHTML = `
@@ -976,18 +999,18 @@ function renderDetail(preserveScroll = false, centerActive = false, forceSlotPat
       </div>
       <div class="group-actions">
         <div class="slot-nav">
-          <button type="button" data-action="prev-slot" ${activeIndex <= 0 ? "disabled" : ""}>← 上一个</button>
+          <button type="button" data-action="prev-slot" ${activeIndex <= 0 ? "disabled" : ""}>${t("detail.prev")}</button>
           <span>${navigation.length ? activeIndex + 1 : 0}/${navigation.length}</span>
-          <button type="button" data-action="next-slot" ${activeIndex < 0 || activeIndex >= navigation.length - 1 ? "disabled" : ""}>下一个 →</button>
+          <button type="button" data-action="next-slot" ${activeIndex < 0 || activeIndex >= navigation.length - 1 ? "disabled" : ""}>${t("detail.next")}</button>
         </div>
-        <button data-action="all-vanilla">全部原版</button>
-        <button data-action="all-first-mod">全部首选 Mod</button>
-        <button data-action="clear-group" class="danger">清空本组</button>
+        <button data-action="all-vanilla">${t("detail.allVanilla")}</button>
+        <button data-action="all-first-mod">${t("detail.allFirstMod")}</button>
+        <button data-action="clear-group" class="danger">${t("detail.clearGroup")}</button>
       </div>
     </div>
     <div class="detail-split">
       <div class="slot-list">${slotList}</div>
-      <div class="slot-preview">${activeSlot ? renderSlotPreview(group, activeSlot) : '<div class="empty-state">没有资源槽。</div>'}</div>
+      <div class="slot-preview">${activeSlot ? renderSlotPreview(group, activeSlot) : `<div class="empty-state">${escapeHtml(t("detail.noSlots"))}</div>`}</div>
     </div>
   `;
   if (preserveScroll) {
@@ -1022,15 +1045,15 @@ function setGroupSources(group, mode) {
 
 function clearAllSelections() {
   if (!Object.keys(state.selections).length) {
-    toast("当前没有已选资源。");
+    toast(t("toast.noSelections"));
     return;
   }
-  if (!confirm("确定清空所有已选资源和混搭方吗？此操作不会修改 Mod 文件。")) return;
+  if (!confirm(t("toast.clearAllConfirm"))) return;
   state.selections = {};
   state.mixes = {};
   saveState();
   refreshVisibleGroup();
-  toast("已清空所有选择。");
+  toast(t("toast.cleared"));
 }
 
 async function exportSelections() {
@@ -1043,9 +1066,9 @@ async function exportSelections() {
   };
   try {
     const result = await api("/api/save_json", { method: "POST", body: JSON.stringify({ payload }) });
-    if (!result.cancelled) toast(`选择已导出：${result.path}`);
+    if (!result.cancelled) toast(t("toast.exportSelections", { path: result.path }));
   } catch (error) {
-    toast(`导出失败：${error.message}`, true);
+    toast(t("toast.exportSelectionsFailed", { error: error.message }), true);
   }
 }
 
@@ -1057,18 +1080,18 @@ async function importSelections(file) {
     state.mixes = data.mixes || {};
     saveState();
     refreshVisibleGroup();
-    toast("选择已导入。");
+    toast(t("toast.imported"));
   } catch (error) {
-    toast(`导入失败：${error.message}`, true);
+    toast(t("toast.importFailed", { error: error.message }), true);
   }
 }
 
 async function clearAllRedundancies() {
   const slots = state.groups.flatMap((group) => group.slots).filter((slot) => slot.conflict_type === "redundant_copies");
-  if (!slots.length) { toast("没有可清除的冗余副本。"); return; }
+  if (!slots.length) { toast(t("toast.noRedundancies")); return; }
   const backupDir = $("backupEnabled").checked ? $("backupDir").value.trim() : "";
-  const detail = `将直接删除 ${slots.length} 组纯冗余槽的编号副本，不处理真实冲突。${backupDir ? `\n会先备份整个 Mods 目录到：${backupDir}` : '\n未设置备份，无法自动回退！'}`;
-  if (!confirm(`${detail}\n\n继续吗？`)) return;
+  const detail = t("confirm.redundancyDetail", { count: slots.length }) + (backupDir ? `\n${t("confirm.backupDetail", { path: backupDir })}` : `\n${t("confirm.noBackupWarning")}`);
+  if (!confirm(`${detail}${t("confirm.continuePlain")}`)) return;
   const selections = Object.fromEntries(slots.map((slot) => [slot.path, "__remove_copies__"]));
   try {
     const result = await runOperation("/api/apply", {
@@ -1078,10 +1101,10 @@ async function clearAllRedundancies() {
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
       clear_redundancies: false,
-    }, "正在清除冗余副本…");
+    }, t("ops.progressClearRedundant"));
     renderStats(result.stats);
     await loadConflicts();
-    toast(`冗余清除完成：已处理 ${result.manifest.processed} 组，${remainingText(result.stats)}`);
+    toast(t("toast.redundancyDone", { count: result.manifest.processed, remaining: remainingText(result.stats) }));
   } catch (error) {
     toast(error.message, true);
   }
@@ -1098,10 +1121,10 @@ async function mergeSameContentSources() {
       if (source) targets.push([slot.path, source.id]);
     }
   }
-  if (!targets.length) { toast("没有可自动合并的同内容重复。"); return; }
+  if (!targets.length) { toast(t("toast.noSameContent")); return; }
   const backupDir = $("backupEnabled").checked ? $("backupDir").value.trim() : "";
-  const detail = `将保留每组中的一个正式 Mod 来源，删除其他同哈希正式文件，共处理 ${targets.length} 组。编号副本默认保留。${backupDir ? `\n会先备份整个 Mods 目录到：${backupDir}` : '\n未设置备份，无法自动回退！'}`;
-  if (!confirm(`${detail}\n\n继续吗？`)) return;
+  const detail = t("confirm.mergeDetail", { count: targets.length }) + (backupDir ? `\n${t("confirm.backupDetail", { path: backupDir })}` : `\n${t("confirm.noBackupWarning")}`);
+  if (!confirm(`${detail}${t("confirm.continuePlain")}`)) return;
   try {
     const result = await runOperation("/api/apply", {
       selections: Object.fromEntries(targets),
@@ -1110,10 +1133,10 @@ async function mergeSameContentSources() {
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
       clear_redundancies: false,
-    }, "正在合并同内容重复…");
+    }, t("ops.progressMerge"));
     renderStats(result.stats);
     await loadConflicts();
-    toast(`同内容合并完成：已处理 ${result.manifest.processed} 组，${remainingText(result.stats)}`);
+    toast(t("toast.mergeDone", { count: result.manifest.processed, remaining: remainingText(result.stats) }));
   } catch (error) {
     toast(error.message, true);
   }
@@ -1131,7 +1154,7 @@ function selectionSummary(mode = "conflicts", pathSet = null) {
   return { total: target.length, selected, unresolved: target.length - selected, redundant, backup: backupSlots.length, backupSelected: backupSlots.filter((slot) => state.selections[slot.path]).length };
 }
 
-function setOperationBusy(busy, label = "正在准备…") {
+function setOperationBusy(busy, label = t("progress.preparing")) {
   ["scanBtn", "applyModsBtn", "exportModsBtn", "clearRedundanciesBtn", "mergeSameContentBtn", "clearAllSelectionsBtn"].forEach((id) => { $(id).disabled = busy; });
   $("operationProgress").classList.toggle("hidden", !busy);
   if (busy) {
@@ -1142,7 +1165,7 @@ function setOperationBusy(busy, label = "正在准备…") {
 }
 
 function updateOperationProgress(job) {
-  $("operationLabel").textContent = job.message || "正在处理…";
+  $("operationLabel").textContent = job.message || t("progress.processing");
   $("operationPercent").textContent = `${job.progress || 0}%`;
   $("progressBar").value = job.progress || 0;
 }
@@ -1151,7 +1174,7 @@ async function waitForJob(jobId) {
   while (true) {
     const job = await api(`/api/progress?id=${encodeURIComponent(jobId)}`);
     if (job.status === "done") return job.result;
-    if (job.status === "error") throw new Error(job.error || "处理失败");
+    if (job.status === "error") throw new Error(job.error || t("progress.failed"));
     updateOperationProgress(job);
     await new Promise((resolve) => setTimeout(resolve, 150));
   }
@@ -1184,7 +1207,7 @@ function operationScope() {
 async function confirmOperation(action, detail) {
   const scope = operationScope();
   if (!scope.count) {
-    toast("当前应用范围内没有已选资源。", true);
+    toast(t("toast.noScopedSelections"), true);
     return false;
   }
   let audit = { issues: [], summary: { errors: 0, warnings: 0, infos: 0 } };
@@ -1194,44 +1217,49 @@ async function confirmOperation(action, detail) {
       body: JSON.stringify({ selections: scope.selections, mixes: scope.mixes }),
     });
   } catch (error) {
-    toast(`兼容性预检失败：${error.message}`, true);
+    toast(t("toast.auditFailed", { error: error.message }), true);
     return false;
   }
   if (audit.summary.errors) {
-    const messages = audit.issues.filter((issue) => issue.severity === "error").slice(0, 3).map((issue) => issue.message).join("\n");
-    toast(`预检发现 ${audit.summary.errors} 个错误，已取消。\n${messages}`, true);
+    const messages = audit.issues.filter((issue) => issue.severity === "error").slice(0, 3)
+      .map((issue) => t("compat.messagePrefix", { label: compatibilityIssueInfo(issue.code)[0], message: issue.path || "" }))
+      .join("\n");
+    toast(t("toast.auditErrors", { count: audit.summary.errors, messages }), true);
     return false;
   }
   const summary = selectionSummary(
     $("typeFilter").value === "redundant_copies" ? "redundant" : "conflicts",
     $("applyVisibleOnly").checked ? scope.visiblePaths : null
   );
-  const backupNote = action === "应用" && $("backupCompareDir").value.trim()
-    ? "\n备份对比当前已开启，备份来源会在重扫描时重新计入冲突。"
-    : "";
-  const clearNote = $("clearRedundanciesOnApply").checked ? "\n应用/导出时会一并清除编号副本。" : "";
+  const backupNote = action === "apply" && $("backupCompareDir").value.trim() ? t("confirm.backupNote") : "";
+  const clearNote = $("clearRedundanciesOnApply").checked ? t("confirm.clearNote") : "";
   const actionableWarnings = audit.issues.filter((issue) => issue.severity === "warning");
   const infoIssues = audit.issues.filter((issue) => issue.severity === "info");
+  const warningItems = actionableWarnings.slice(0, 3)
+    .map((issue) => `• ${compatibilityIssueInfo(issue.code)[0]}：${issue.path || issue.source_label || ""}`)
+    .join("\n");
   const auditNote = actionableWarnings.length
-    ? `\n兼容性预检：${actionableWarnings.length} 条需要注意。\n${actionableWarnings.slice(0, 3).map((issue) => `• ${compatibilityIssueInfo(issue.code)[0]}：${issue.message}`).join("\n")}`
+    ? t("confirm.auditWarnings", { count: actionableWarnings.length, items: warningItems })
     : infoIssues.length
-      ? `\n兼容性预检：${infoIssues.length} 条差异提示，不影响操作；游戏显示正常即可保留。`
-      : "\n兼容性预检：未发现问题。";
+      ? t("confirm.auditInfos", { count: infoIssues.length })
+      : t("confirm.auditOk");
+  const actionLabel = t(action === "apply" ? "action.apply" : "action.export");
   return confirm(
-    `${detail}\n\n本次将处理 ${scope.count} 个已选资源槽（全部已选 ${scope.totalCount}）。\n冲突已选择 ${summary.selected}/${summary.total} 个。` +
-    (summary.unresolved ? `还有 ${summary.unresolved} 个可见冲突未选择，处理后会保留并继续显示为冲突。` : "所有可见冲突均已选择。") +
-    (summary.redundant ? `\n另有 ${summary.redundant} 个冗余资源槽，不计入冲突数量。` : "") +
-    (summary.backup ? `\n另有 ${summary.backup} 个备份回退项，已选 ${summary.backupSelected} 个。` : "") +
+    `${detail}\n\n` +
+    t("confirm.scope", { count: scope.count, total: scope.totalCount, selected: summary.selected, conflicts: summary.total }) +
+    (summary.unresolved ? t("confirm.unresolved", { count: summary.unresolved }) : t("confirm.allSelected")) +
+    (summary.redundant ? t("confirm.redundant", { count: summary.redundant }) : "") +
+    (summary.backup ? t("confirm.backup", { count: summary.backup, selected: summary.backupSelected }) : "") +
     clearNote +
     auditNote +
     backupNote +
-    `\n\n继续${action}吗？`
+    t("confirm.continue", { action: actionLabel })
   );
 }
 
 function staleSourceText(manifest) {
   const count = manifest?.stale_sources?.length || 0;
-  return count ? `，跳过 ${count} 个失效来源` : "";
+  return count ? t("remaining.stale", { count }) : "";
 }
 
 function remainingText(stats) {
@@ -1241,10 +1269,14 @@ function remainingText(stats) {
   const sameContent = stats?.same_content_conflicts || 0;
   const hiddenSameContent = $("hideSameContent").checked ? sameContent : 0;
   const remaining = Math.max(0, (stats?.conflict_paths || 0) - redundant - backupOnly - backupCompare - hiddenSameContent);
-  const extra = `${redundant ? `，另有 ${redundant} 个冗余槽` : ""}${backupOnly ? `，另有 ${backupOnly} 个备份回退项` : ""}${backupCompare ? `，另有 ${backupCompare} 个备份对比项` : ""}${hiddenSameContent ? `，另有 ${hiddenSameContent} 个同内容重复未合并` : ""}`;
+  const extra =
+    (redundant ? t("remaining.redundant", { count: redundant }) : "") +
+    (backupOnly ? t("remaining.backupOnly", { count: backupOnly }) : "") +
+    (backupCompare ? t("remaining.backupCompare", { count: backupCompare }) : "") +
+    (hiddenSameContent ? t("remaining.sameContent", { count: hiddenSameContent }) : "");
   return remaining
-    ? `仍有 ${remaining} 个可见真实冲突未清理${extra}`
-    : `无剩余可见真实冲突${extra}`;
+    ? t("remaining.conflictsLeft", { count: remaining, extra })
+    : t("remaining.none", { extra });
 }
 
 function pruneInvalidSelections() {
@@ -1281,11 +1313,11 @@ function pruneInvalidSelections() {
 }
 
 async function exportMods() {
-  const outputDir = prompt("输入导出目录（必须不存在）：", "");
+  const outputDir = prompt(t("confirm.exportPrompt"), "");
   if (!outputDir) return;
   const staleCount = pruneInvalidSelections();
-  if (staleCount) toast(`已清理 ${staleCount} 个失效选择。`);
-  if (!(await confirmOperation("导出", `导出目录：${outputDir}`))) return;
+  if (staleCount) toast(t("toast.staleCleared", { n: staleCount }));
+  if (!(await confirmOperation("export", t("confirm.exportDetail", { path: outputDir })))) return;
   const scope = operationScope();
   try {
     const result = await runOperation("/api/export", {
@@ -1296,8 +1328,8 @@ async function exportMods() {
       clear_redundancies: $("clearRedundanciesOnApply").checked,
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
-    }, "正在导出整理后的 Mod 文件夹…");
-    toast(`导出完成：${result.output_dir}；${remainingText(result.stats)}${staleSourceText(result.manifest)}`);
+    }, t("ops.progressExport"));
+    toast(t("toast.exportDone", { path: result.output_dir, remaining: remainingText(result.stats), stale: staleSourceText(result.manifest) }));
   } catch (error) {
     toast(error.message, true);
   }
@@ -1306,9 +1338,11 @@ async function exportMods() {
 async function applyMods() {
   const backupDir = $("backupEnabled").checked ? $("backupDir").value.trim() : "";
   const staleCount = pruneInvalidSelections();
-  if (staleCount) toast(`已清理 ${staleCount} 个失效选择。`);
-  const detail = `将直接修改当前 Mod 目录。${backupDir ? `会先把当前整个 Mods 目录原样复制到：${backupDir}` : '未设置备份，无法自动回退！'}`;
-  if (!(await confirmOperation("应用", detail))) return;
+  if (staleCount) toast(t("toast.staleCleared", { n: staleCount }));
+  const detail = t("confirm.applyDetail", {
+    backup: backupDir ? t("confirm.backupDetail", { path: backupDir }) : t("confirm.noBackupWarning"),
+  });
+  if (!(await confirmOperation("apply", detail))) return;
   const scope = operationScope();
   try {
     const result = await runOperation("/api/apply", {
@@ -1319,14 +1353,19 @@ async function applyMods() {
       clear_redundancies: $("clearRedundanciesOnApply").checked,
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
-    }, "正在应用资源选择…");
+    }, t("ops.progressApply"));
     renderStats(result.stats);
     state.selections = {};
     state.mixes = {};
     saveState(false);
     await loadConflicts();
-    const backupNote = result.manifest.backup_dir ? `，备份：${result.manifest.backup_dir}` : "";
-    toast(`应用完成：已处理 ${result.manifest.processed} 个资源槽，${remainingText(result.stats)}${staleSourceText(result.manifest)}${backupNote}`);
+    const backupNote = result.manifest.backup_dir ? t("remaining.backupDir", { path: result.manifest.backup_dir }) : "";
+    toast(t("toast.applyDone", {
+      count: result.manifest.processed,
+      remaining: remainingText(result.stats),
+      stale: staleSourceText(result.manifest),
+      backup: backupNote,
+    }));
   } catch (error) {
     toast(error.message, true);
   }
@@ -1404,7 +1443,33 @@ $("detailPanel").addEventListener("click", (event) => {
     openImageModal(event.target.src);
   }
 });
-loadStatus();
+function populateLanguageSelect(preference, languages) {
+  const select = $("languageSelect");
+  const options = [`<option value="">${escapeHtml(t("lang.system"))}</option>`];
+  for (const language of languages) {
+    options.push(`<option value="${escapeHtml(language.code)}">${escapeHtml(language.name || language.code)}</option>`);
+  }
+  select.innerHTML = options.join("");
+  select.value = languages.some((item) => item.code === preference) ? preference : "";
+}
+
+async function init() {
+  let status = null;
+  let localeInfo = null;
+  try { status = await api("/api/status"); } catch (_) {}
+  try { localeInfo = await api("/api/locales"); } catch (_) {}
+  const languages = localeInfo?.languages || [];
+  const preference = status?.language || "";
+  await loadLocale(preference, languages);
+  populateLanguageSelect(preference, languages);
+  applyStaticTranslations();
+  await loadStatus(status);
+}
+
+$("languageSelect").addEventListener("change", async () => {
+  await saveRuntimeConfig();
+  location.reload();
+});
 $("groupList").addEventListener("click", (event) => {
   const item = event.target.closest("[data-group]");
   if (item) selectGroup(item.dataset.group);
@@ -1547,3 +1612,4 @@ $("importFile").addEventListener("change", (event) => {
 });
 $("exportModsBtn").addEventListener("click", exportMods);
 $("applyModsBtn").addEventListener("click", applyMods);
+init();
