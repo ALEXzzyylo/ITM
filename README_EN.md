@@ -6,9 +6,9 @@
 
 **Appearance resource conflict organizer for The Binding of Isaac: Repentance+**
 
-Windows desktop app · per-file source selection · ANM2 animation mixing · runs locally
+Windows desktop app · per-file source selection · ANM2 mixing and structure inspection · runs locally
 
-**Current version: 0.1.0 Beta 2**
+**Current version: 0.2.0 Beta 2**
 
 </div>
 
@@ -55,11 +55,14 @@ It is aimed at appearance pack authors and users who install several overlapping
 ### ANM2 animations and spritesheets
 
 - Preview the spritesheets used by an ANM2.
-- Play looping animations with selectable animation and speed.
+- Play looping animations with selectable animation and speed; previews step frames by default and can switch to ANM2 interpolation.
 - Positions frames by XPivot / YPivot to approximate in-game cropping and playback.
+- Layer-region viewer: colors each layer's frame crop regions with animation filtering, hover highlighting, and per-layer visibility.
+- Supports relative DLC paths such as `..\..\resources-dlc3\...`.
 - Supports multi-spritesheet ANM2 mixing.
 - Mixed results provide an animation preview and static image previews per spritesheet.
 - Image preview supports zoom in/out, fit, 1:1, and a white background toggle.
+- Experimental ANM2 editing: add/remove layers and animations, and change spritesheet references; edits stay in a draft until apply/export.
 
 ### Dependency and compatibility preflight
 
@@ -71,11 +74,24 @@ ITM records relationships between ANM2 files and textures and checks before appl
 - Whether the ANM2 and its textures come from different mods.
 - Whether the current selection differs from the ANM2's original matching textures.
 - Whether a custom ANM2 differs from vanilla in layers or animations.
+- The game resolves ANM2 spritesheets and resource names literally. Costume files with the same name but different separators remain separate slots; ITM cross-links them and shows which effective ANM2 sources reference each file. Unreferenced variants may be redundant, but ITM never merges, renames, or deletes automatically.
 
 Warnings have two levels:
 
 - **Error**: missing files, invalid references, and other definite problems block apply/export.
 - **Info**: structure differences, cross-source mixing, crop overflow, etc. may be intentional mod design and do not block the operation.
+
+### Filtering and locating
+
+- Search, category, compatibility status, selected-only, and unselected-only can be combined.
+- Conflict-type filtering is now a multi-select checkbox group instead of a single dropdown:
+  - the four real-conflict types are checked by default;
+  - redundant copies, backup rollback, and backup comparison can be added;
+  - presets: Pending / All types / Backup only / Redundant / Clear.
+- An empty type set means all types. Filtering applies at the slot level, not just to groups.
+- "Hide identical-content conflicts" hides normal files whose hashes match across mods and differ only by path.
+- Backup rollback and backup comparison have separate visibility toggles.
+- Clicking "real conflicts" in the stats bar clears search/other filters, keeps the four real-conflict types, and locates them.
 
 ### Related resource navigation
 
@@ -102,7 +118,11 @@ ITM reads the mod load order from the latest Isaac log and combines it with DLC 
 - Unchanged files are not re-hashed or re-parsed.
 - External adds, deletes, renames, replacements, and in-place edits are detected.
 - On Windows, file signatures combine NTFS change time, file ID, size, mtime, and head/middle/tail sample hashes.
-- After apply/export, only changed files are reprocessed and affected slots are updated.
+- After apply, unchanged hashes, ANM2 parse results, and unaffected slots are reused; only slots touched by the operation and ANM2s referencing them are rebuilt. Export to a new directory still needs one full scan of that output.
+- Classification is cached by logical path, common regular expressions are precompiled, and dependency/file-existence lookups are reused within a scan.
+- File signatures now open each file once to read NTFS change time, size, and samples, avoiding duplicate disk access.
+- On the development machine (about 40 mods and 15k slots): a full scan from scratch takes about 20–45 seconds; a no-change rescan takes about 4–6 seconds; a one-file full rebuild takes about 8 seconds; a targeted rebuild after applying one resource takes about 5–8 seconds. Actual times depend on disk, antivirus, and mod count.
+- The first scan after a cache-version upgrade reparses specs and may be slower; later scans return to cached speed.
 
 ### Other
 
@@ -112,7 +132,7 @@ ITM reads the mod load order from the latest Isaac log and combines it with DLC 
 - Clicking an already selected source cancels the selection.
 - Global clear-all for selections.
 - Optionally apply only items visible under the current search and filters.
-- Real conflicts and redundant copies are counted and filtered separately.
+- Real conflicts and redundant copies are counted separately. Conflict-type filters are multi-select and can be stacked: the four real-conflict types are checked by default, and backup/redundant types can be added and combined with "Selected only". Clicking "real conflicts" in the stats bar clears other filters and locates them.
 
 ---
 
@@ -130,7 +150,7 @@ The EXE build does not require Python.
 
 ## Installation and first launch
 
-A GitHub Beta release typically provides a ZIP containing:
+A GitHub Release ZIP typically contains:
 
 - `ITM.exe`
 - `locales/` — external language packs
@@ -140,9 +160,8 @@ Extract them into the same folder and run `ITM.exe`. Files under `locales/` can 
 Optional extra files:
 
 - `ITM.ico` — program icon for shortcuts.
-- `ITM_vanilla_resources.zip` — vanilla resources for the classification database. It is large and is not included in the default download. Place it next to `ITM.exe` if needed.
 
-On first scan, the vanilla resource ZIP is extracted to `data/vanilla_resources/` next to the program, so the first scan may be slower.
+Vanilla resources are not distributed with the repository or release packages. ITM expects a resource folder extracted from your own game; see the next section.
 
 ### EXE only
 
@@ -150,29 +169,36 @@ On first scan, the vanilla resource ZIP is extracted to `data/vanilla_resources/
 
 Without the `locales/` folder, ITM uses the built-in language packs, so the UI still works, but external language editing/adding is unavailable.
 
-### Vanilla resource layout
+### Vanilla resources (bring your own)
 
-The root of the vanilla resource ZIP should contain `resources/`, for example:
+The repository and release packages do not include extracted vanilla resources. ITM expects resources extracted from your own game; they are used only to identify vanilla files, build the classification database, and show vanilla previews. They are never modified.
+
+A ZIP or an extracted folder is supported. Its root should contain `resources/`; DLC resources live under `resources-dlc3/`. Providing both is recommended. The layout is roughly:
 
 ```text
-ITM_vanilla_resources.zip
-└─ resources/
+vanilla-resources/
+├─ resources/
+│  ├─ gfx/
+│  │  ├─ characters/
+│  │  ├─ items/
+│  │  ├─ bosses/
+│  │  ├─ monsters/
+│  │  ├─ ui/
+│  │  ├─ effects/
+│  │  └─ ...
+│  ├─ entities2.xml
+│  ├─ items.xml
+│  ├─ players.xml
+│  └─ costumes2.xml
+└─ resources-dlc3/
    ├─ gfx/
-   │  ├─ characters/
-   │  ├─ costumes/
-   │  ├─ items/
-   │  ├─ bosses/
-   │  ├─ monsters/
    │  └─ ...
-   ├─ entities2.xml
-   ├─ items.xml
-   ├─ players.xml
-   └─ costumes2.xml
+   └─ entities2.xml / items.xml / players.xml / costumes2.xml (if present in your extraction)
 ```
 
-You can also select an already extracted `resources` folder, or a folder containing it.
+To verify your extraction: open the folder and you should see `gfx` and the XML files **directly**, not another nested `content/`, `resources/`, or archive. At least one of `resources/` or `resources-dlc3/` is required; missing `gfx/` or XML files will limit classification, grouping, or vanilla previews.
 
-If your ZIP uses another filename, place it anywhere and select it in "Advanced settings".
+The ZIP filename is arbitrary; select it under "Advanced settings → Vanilla resource pack / extracted folder". If it is named `ITM_vanilla_resources.zip` and placed next to `ITM.exe`, ITM detects it automatically. A ZIP is extracted to `data/vanilla_resources/` on first use, so the first scan may be slower.
 
 ---
 
@@ -249,7 +275,7 @@ These settings are saved locally and reused on the next launch:
 - Sync base-resource selections to DLC.
 - Remove redundant copies on apply/export.
 - Back up the Mods folder before each apply.
-- Show vanilla-only differences and backup rollback items.
+- Show vanilla-only differences, backup rollback items, and backup comparison items.
 
 Search, category, type, and compatibility filters are not cached.
 
@@ -288,8 +314,41 @@ Open an ANM2 slot and click "Mix mode".
 Notes:
 
 - Mixing works per spritesheet and does not automatically merge missing animation layers.
-- If the base ANM2 lacks a functional layer such as `Sign`, replacing spritesheets cannot restore that layer.
+- If the base ANM2 lacks a functional layer such as `Sign`, replacing spritesheets cannot restore that layer; use the experimental ANM2 editor to copy layers and animations from a similar ANM2.
 - Structure differences are informational only, because many mods intentionally use their own animation setup.
+
+---
+
+## ANM2 regions and experimental editing
+
+### Layer regions
+
+In an ANM2 source card, open the "Layer regions" preview tab:
+
+- Each layer is drawn in its own color over the texture, showing the crop rectangles used by animation frames.
+- Filter by all animations or one animation.
+- Hovering a legend row highlights its regions; clicking it hides or shows that layer.
+- Regions come from ANM2 frame data, not from Lua runtime visibility.
+
+Animation previews step frames by default, which is closer to common in-game behavior; click the "Step frames" button to switch back to ANM2 interpolation. This only affects the preview, never files.
+
+### Experimental ANM2 editing
+
+Open "⚠ ANM2 edit mode" in an ANM2 slot. This is experimental; edits enter a draft and are written only on apply/export.
+
+- Choose the target ANM2 source within the current slot.
+- Add or remove layers.
+- Add animations missing from the target, or remove existing animations. Missing animations/layers trigger a warning and allow "Force add (skip)".
+- Change spritesheet references: select a sheet, then choose a texture source from another mod, backup, or vanilla. On apply, ITM copies the texture into the target mod and rewrites the ANM2 Spritesheet Path.
+- Pending edits are marked with badges and cleared after a successful apply.
+
+Notes:
+
+- Animations are triggered by game logic or Lua. ITM cannot verify whether new animations will be called or whether layer names are used by Lua.
+- Adding animations copies only missing names; tracks are mapped by layer/Null name and missing tracks are skipped.
+- Removing animations or changing texture references can break existing behavior; the risk is owned by the user.
+- Applying ANM2 edits rebuilds that slot and ANM2s referencing the affected sheets; it no longer rebuilds every slot.
+- Mixing and layer/animation/texture-reference editing should be validated in-game.
 
 ---
 
@@ -298,7 +357,7 @@ Notes:
 ITM distinguishes two selection states:
 
 - **Unapplied draft**: changes are restored on the next launch.
-- **Applied**: a successful direct apply clears selections and mixes while keeping notes.
+- **Applied**: a successful direct apply clears selections, mixes, and ANM2 edit drafts while keeping notes.
 
 Old caches without a draft flag are treated as applied and are not restored on startup.
 
@@ -314,7 +373,7 @@ The program stores the following in `data/` next to itself:
 - vanilla classification database;
 - scan cache;
 - file signatures and ANM2 structure cache;
-- unapplied selection drafts and notes.
+- unapplied selections, mixes, ANM2 edit drafts, and notes.
 
 Deleting `data/` clears these caches. The next scan rebuilds them and does not modify the Mods folder.
 
@@ -396,6 +455,7 @@ ITM/
 │  ├─ exporter.py               # Direct apply and clean export
 │  ├─ catalog.py                # Vanilla classification database
 │  ├─ anm2.py                   # ANM2 preview description
+│  ├─ anm2_edit.py              # Layer/animation/spritesheet-reference editing
 │  ├─ anm2_profile.py           # ANM2 structure and crop analysis
 │  ├─ compat.py                 # Selection preflight
 │  ├─ i18n.py                   # Backend language pack loading and translation
@@ -420,11 +480,11 @@ ITM/
 
 ## Beta notes
 
-This is an early Beta. The core workflow is usable, but these areas are still being refined:
+This is the 0.2.0 Beta 2 build. The core workflow is usable and the automated suite has 89 tests. These areas are still being refined:
 
 - Semantic grouping and name matching may still misgroup a few resources.
-- ANM2 previews approximate the game, but complex interpolation, rotation, transparency, and special animations may differ slightly.
-- Multi-spritesheet mixing is experimental.
+- ANM2 previews step frames by default; after switching to interpolation, complex rotation, transparency, and special animations may still differ slightly.
+- Multi-spritesheet mixing, layer/animation editing, and spritesheet-reference changes are experimental. Export or back up before applying.
 - "Active now" depends on the mod load order in the latest Isaac log; missing logs or changed order can make it inaccurate.
 - Backup restore is a file-level rollback and does not fix problems caused by a mod's own Lua logic.
 
@@ -433,8 +493,9 @@ This is an early Beta. The core workflow is usable, but these areas are still be
 1. Back up the whole Mods folder.
 2. Test with "Export cleaned Mods folder" first.
 3. Verify that only the intended sources remain in the export.
-4. Test vanilla rollback, DLC / base resources, ANM2 multi-sheet mixing, and backup restore.
-5. Use "Apply directly" only after confirming the result.
+4. Test vanilla rollback, DLC / base resources, ANM2 layer regions, step-frame preview, multi-sheet mixing, and backup restore.
+5. Test ANM2 edit drafts, pending badges, and scan results; validate high-risk edits in an exported copy first.
+6. Use "Apply directly" only after confirming the result.
 
 ---
 
@@ -465,6 +526,10 @@ Sync only triggers for cross-mod DLC / base override conflicts when a base sourc
 ### Why do backups show "Check before restore"
 
 Backup files do not participate in the running game. ITM checks their dependencies and structure only when you choose to restore them, to avoid writing broken resources back into the Mods folder.
+
+### Why is a scan slower after apply or export
+
+Applying changes the file set, so the scanner cannot use the "unchanged file set" fast path and must rebuild all slots, dependencies, and groups. Hashes are still reused, but the structural rebuild usually takes tens of seconds. A normal no-change rescan is faster.
 
 ### How to clear the cache
 

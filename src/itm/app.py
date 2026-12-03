@@ -28,7 +28,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = DATA_DIR / "last_config.json"
 CACHE_PATH = DATA_DIR / "scan_cache.json"
 SELECTION_PATH = DATA_DIR / "selection_cache.json"
-CACHE_VERSION = 17
+CACHE_VERSION = 27
 
 
 def resolve_vanilla_source(raw_path: str, game_dir: Path | None) -> Path | None:
@@ -109,7 +109,9 @@ class AppState:
         self.selections: dict = {}
         self.notes: dict = {}
         self.mixes: dict = {}
+        self.anm2_edits: dict = {}
         self.selection_key = ""
+        self.carried_file_cache: dict = {}
         self.db_path = DATA_DIR / "asset_catalog.db"
         self._load_config()
         self._load_cache()
@@ -169,6 +171,7 @@ class AppState:
                     "file_cache": self.scan_result.file_cache,
                 },
                 ensure_ascii=False,
+                separators=(",", ":"),
             ),
             encoding="utf-8",
         )
@@ -178,9 +181,10 @@ class AppState:
             return
         try:
             data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
-            if data.get("version") != CACHE_VERSION:
-                return
             if str(self.mods_dir) != data.get("mods_dir") or str(self.game_dir) != data.get("game_dir") or str(self.vanilla_dir) != data.get("vanilla_dir") or str(self.backup_compare_dir) != data.get("backup_compare_dir"):
+                return
+            if data.get("version") != CACHE_VERSION:
+                self.carried_file_cache = data.get("file_cache", {})
                 return
             self.scan_result = ScanResult(
                 data["mods_dir"],
@@ -206,21 +210,44 @@ class AppState:
             if data.get("dirty", False):
                 self.selections = data.get("selections", {})
                 self.mixes = data.get("mixes", {})
+                self.anm2_edits = data.get("anm2_edits", {})
             else:
                 self.selections = {}
                 self.mixes = {}
+                self.anm2_edits = {}
         except Exception:
             self.selections = {}
             self.notes = {}
             self.mixes = {}
+            self.anm2_edits = {}
 
-    def save_selections(self, selections: dict, notes: dict, selection_key: str = "", mixes: dict | None = None, dirty: bool = True):
+    def save_selections(
+        self,
+        selections: dict,
+        notes: dict,
+        selection_key: str = "",
+        mixes: dict | None = None,
+        dirty: bool = True,
+        anm2_edits: dict | None = None,
+    ):
         self.selections = selections
         self.notes = notes
         self.mixes = mixes or {}
+        self.anm2_edits = anm2_edits or {}
         self.selection_key = selection_key
         SELECTION_PATH.write_text(
-            json.dumps({"selection_key": selection_key, "selections": selections, "notes": notes, "mixes": self.mixes, "dirty": dirty}, ensure_ascii=False, indent=2),
+            json.dumps(
+                {
+                    "selection_key": selection_key,
+                    "selections": selections,
+                    "notes": notes,
+                    "mixes": self.mixes,
+                    "anm2_edits": self.anm2_edits,
+                    "dirty": dirty,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
             encoding="utf-8",
         )
 
@@ -241,6 +268,7 @@ class AppState:
             "selections": self.selections,
             "notes": self.notes,
             "mixes": self.mixes,
+            "anm2_edits": self.anm2_edits,
             "selection_key": self.selection_key,
         }
 
@@ -314,7 +342,12 @@ def _export_job(job_id: str, data: dict):
     if not STATE.scan_result or not STATE.mods_dir:
         raise RuntimeError(i18n.tr("backend.error.scanFirst"))
     output_dir = Path(data["output_dir"]).expanduser().resolve()
-    compatibility = audit_selections(STATE.scan_result, data.get("selections", {}), data.get("mixes", {}))
+    compatibility = audit_selections(
+        STATE.scan_result,
+        data.get("selections", {}),
+        data.get("mixes", {}),
+        data.get("anm2_edits", {}),
+    )
     if not compatibility["ok"]:
         raise RuntimeError(i18n.tr("backend.error.preflightExport", count=compatibility["summary"]["errors"]))
     manifest = export_cleaned_mods(
@@ -326,6 +359,7 @@ def _export_job(job_id: str, data: dict):
         progress_callback=_job_progress_callback(job_id),
         clear_copies=bool(data.get("clear_redundancies", False)),
         mixes=data.get("mixes", {}),
+        anm2_edits=data.get("anm2_edits", {}),
     )
     _update_job(progress=92, message=i18n.tr("backend.progress.rescanExport"))
     remaining = scan_mods(
@@ -346,7 +380,12 @@ def _apply_job(job_id: str, data: dict):
         raise RuntimeError(i18n.tr("backend.error.scanFirst"))
     backup_raw = data.get("backup_dir", "").strip()
     backup_dir = Path(backup_raw).expanduser().resolve() if backup_raw else None
-    compatibility = audit_selections(STATE.scan_result, data.get("selections", {}), data.get("mixes", {}))
+    compatibility = audit_selections(
+        STATE.scan_result,
+        data.get("selections", {}),
+        data.get("mixes", {}),
+        data.get("anm2_edits", {}),
+    )
     if not compatibility["ok"]:
         raise RuntimeError(i18n.tr("backend.error.preflightApply", count=compatibility["summary"]["errors"]))
     manifest = apply_cleaned_mods(
@@ -358,8 +397,14 @@ def _apply_job(job_id: str, data: dict):
         progress_callback=_job_progress_callback(job_id),
         clear_copies=bool(data.get("clear_redundancies", False)),
         mixes=data.get("mixes", {}),
+        anm2_edits=data.get("anm2_edits", {}),
     )
     _update_job(progress=92, message=i18n.tr("backend.progress.rescanApply"))
+    changed_paths = {
+        str(STATE.mods_dir / rel)
+        for key in ("copied", "mirrored", "removed", "mixed", "anm2_edited")
+        for rel in manifest.get(key, [])
+    }
     STATE.scan_result = scan_mods(
         STATE.mods_dir,
         STATE.catalog,
@@ -367,11 +412,14 @@ def _apply_job(job_id: str, data: dict):
         backup_dir=STATE.backup_compare_dir,
         previous=STATE.scan_result,
         include_backup_only=bool(data.get("include_backup_only", True)),
+        include_backup_compare=bool(data.get("include_backup_compare", True)),
         mod_order=detect_mod_order(STATE.game_dir),
+        changed_paths=changed_paths if not backup_dir else None,
+        affected_logicals=set(data.get("selections", {})) | set(data.get("mixes", {})) | set(data.get("anm2_edits", {})),
     )
     STATE.scan_result.game_dir = str(STATE.game_dir)
     STATE.save_cache()
-    STATE.save_selections({}, STATE.notes, STATE.selection_key, {}, dirty=False)
+    STATE.save_selections({}, STATE.notes, STATE.selection_key, {}, dirty=False, anm2_edits={})
     manifest["compatibility"] = compatibility
     return {"manifest": manifest, "stats": STATE.scan_result.stats}
 
@@ -495,7 +543,7 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(parsed.query)
             raw = query.get("path", [""])[0]
             target = Path(raw).resolve()
-            allowed = [STATE.mods_dir, STATE.game_dir, STATE.vanilla_dir, DATA_DIR]
+            allowed = [STATE.mods_dir, STATE.game_dir, STATE.vanilla_dir, STATE.backup_compare_dir, DATA_DIR]
             if not any(root and (target == root or root in target.parents) for root in allowed):
                 self.send_error(403)
                 return
@@ -505,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(parsed.query)
             raw = query.get("path", [""])[0]
             target = Path(raw).resolve()
-            allowed = [STATE.mods_dir, STATE.game_dir, STATE.vanilla_dir, DATA_DIR]
+            allowed = [STATE.mods_dir, STATE.game_dir, STATE.vanilla_dir, STATE.backup_compare_dir, DATA_DIR]
             if not any(root and (target == root or root in target.parents) for root in allowed):
                 self.send_error(403)
                 return
@@ -537,7 +585,13 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/save_json":
                 return self._handle_save_json(data)
             if parsed.path == "/api/selections":
-                STATE.save_selections(data.get("selections", {}), data.get("notes", {}), data.get("selection_key", ""), data.get("mixes", {}))
+                STATE.save_selections(
+                    data.get("selections", {}),
+                    data.get("notes", {}),
+                    data.get("selection_key", ""),
+                    data.get("mixes", {}),
+                    anm2_edits=data.get("anm2_edits", {}),
+                )
                 self._send_json({"ok": True})
                 return
         except Exception as exc:
@@ -548,7 +602,12 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_audit(self, data: dict):
         if not STATE.scan_result:
             raise RuntimeError(i18n.tr("backend.error.scanFirst"))
-        report = audit_selections(STATE.scan_result, data.get("selections", {}), data.get("mixes", {}))
+        report = audit_selections(
+            STATE.scan_result,
+            data.get("selections", {}),
+            data.get("mixes", {}),
+            data.get("anm2_edits", {}),
+        )
         self._send_json(report)
 
     def _handle_config(self, data: dict):
@@ -596,16 +655,21 @@ class Handler(BaseHTTPRequestHandler):
         STATE.backup_compare_dir = Path(backup_raw).expanduser().resolve() if backup_raw else None
         if STATE.backup_compare_dir and not STATE.backup_compare_dir.exists():
             raise RuntimeError(i18n.tr("backend.error.backupMissing"))
+        previous = STATE.scan_result if not source_changed else None
+        if previous is None and not source_changed and STATE.carried_file_cache:
+            previous = ScanResult(str(mods_dir), str(game_dir), [], {}, file_cache=STATE.carried_file_cache)
         STATE.scan_result = scan_mods(
             mods_dir,
             STATE.catalog,
             include_vanilla_only=bool(data.get("include_vanilla_only", False)),
             backup_dir=STATE.backup_compare_dir,
-            previous=STATE.scan_result if not source_changed else None,
+            previous=previous,
             force=bool(data.get("force_scan", False)),
             include_backup_only=bool(data.get("include_backup_only", True)),
+            include_backup_compare=bool(data.get("include_backup_compare", True)),
             mod_order=detect_mod_order(game_dir),
         )
+        STATE.carried_file_cache = {}
         STATE.scan_result.game_dir = str(game_dir)
         STATE.save_config()
         STATE.save_cache()

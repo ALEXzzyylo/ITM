@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ITM</title>
-  <link rel="stylesheet" href="/static/style.css?v=43">
+  <link rel="stylesheet" href="/static/style.css?v=44">
 </head>
 <body>
   <details class="panel setup-panel" open>
@@ -59,6 +59,7 @@
           <label class="check"><input id="rebuildCatalog" type="checkbox"> <span data-i18n="setup.rebuildCatalog">重建原版分类数据库</span> <span class="info-icon" data-i18n-title="setup.rebuildCatalogHint" title="强制重建分类数据库；分类规则升级时会自动重建">i</span></label>
           <label class="check"><input id="includeVanillaOnly" type="checkbox"> <span data-i18n="setup.includeVanillaOnly">显示仅原版差异</span> <span class="info-icon" data-i18n-title="setup.includeVanillaOnlyHint" title="显示单个 Mod 覆盖原版但没有 Mod 之间冲突的资源">i</span></label>
           <label class="check"><input id="includeBackupOnly" type="checkbox" checked> <span data-i18n="setup.includeBackupOnly">显示备份回退项</span> <span class="info-icon" data-i18n-title="setup.includeBackupOnlyHint" title="开启备份对比后，显示当前已恢复为原版、但备份里仍有文件的资源；选择备份来源可写回 Mod 目录">i</span></label>
+          <label class="check"><input id="includeBackupCompare" type="checkbox" checked> <span data-i18n="setup.includeBackupCompare">显示备份对比项</span> <span class="info-icon" data-i18n-title="setup.includeBackupCompareHint" title="显示当前只有一个 Mod 来源、但与备份内容相同或不同的资源">i</span></label>
         </div>
         <details class="operation-settings">
           <summary data-i18n="ops.title">应用与整理选项</summary>
@@ -89,17 +90,25 @@
           <summary><span data-i18n="filter.title">筛选选项</span> <span id="filterCount" class="filter-count"></span></summary>
           <div class="filter-grid">
             <select id="categoryFilter"><option value="" data-i18n="filter.allCategories">全部分类</option></select>
-            <select id="typeFilter">
-              <option value="conflicts" data-i18n="filter.typeDefault">待处理项（默认）</option>
-              <option value="" data-i18n="filter.typeAll">全部类型</option>
-              <option value="redundant_copies" data-i18n="filter.typeRedundant">只看冗余副本</option>
-              <option value="backup_only" data-i18n="filter.typeBackupOnly">只看备份回退</option>
-              <option value="backup_compare" data-i18n="filter.typeBackupCompare">只看备份对比</option>
-              <option value="cross_mod_same_namespace" data-i18n="filter.typeCrossSame">同路径冲突</option>
-              <option value="cross_mod_dlc_override" data-i18n="filter.typeCrossDlc">跨 Mod 覆盖冲突</option>
-              <option value="intra_mod_dlc_fallback" data-i18n="filter.typeIntraFallback">同 Mod 回退</option>
-              <option value="intra_mod_override" data-i18n="filter.typeIntraOverride">同 Mod 覆盖</option>
-            </select>
+            <details class="type-filter">
+              <summary data-i18n="filter.typesTitle">冲突类型</summary>
+              <div class="type-grid">
+                <label class="check"><input type="checkbox" data-type-filter value="cross_mod_same_namespace" checked> <span data-i18n="filter.typeCrossSame">同路径冲突</span></label>
+                <label class="check"><input type="checkbox" data-type-filter value="cross_mod_dlc_override" checked> <span data-i18n="filter.typeCrossDlc">跨 Mod 覆盖冲突</span></label>
+                <label class="check"><input type="checkbox" data-type-filter value="intra_mod_dlc_fallback" checked> <span data-i18n="filter.typeIntraFallback">同 Mod 回退</span></label>
+                <label class="check"><input type="checkbox" data-type-filter value="intra_mod_override" checked> <span data-i18n="filter.typeIntraOverride">同 Mod 覆盖</span></label>
+                <label class="check"><input type="checkbox" data-type-filter value="redundant_copies"> <span data-i18n="filter.typeRedundant">冗余副本</span></label>
+                <label class="check"><input type="checkbox" data-type-filter value="backup_only"> <span data-i18n="filter.typeBackupOnly">备份回退</span></label>
+                <label class="check"><input type="checkbox" data-type-filter value="backup_compare"> <span data-i18n="filter.typeBackupCompare">备份对比</span></label>
+              </div>
+              <div class="type-actions">
+                <button type="button" data-type-preset="pending" data-i18n="filter.typeDefault">待处理项（默认）</button>
+                <button type="button" data-type-preset="all" data-i18n="filter.typeAll">全部类型</button>
+                <button type="button" data-type-preset="backup" data-i18n="filter.presetBackup">仅备份项</button>
+                <button type="button" data-type-preset="redundant" data-i18n="filter.typeRedundant">冗余副本</button>
+                <button type="button" data-type-preset="clear" data-i18n="filter.presetClear">清空</button>
+              </div>
+            </details>
             <select id="compatibilityFilter">
               <option value="" data-i18n="filter.allCompat">全部兼容性状态</option>
               <option value="selected_issues" data-i18n="filter.compatSelectedIssues">当前选择有问题</option>
@@ -109,6 +118,7 @@
               <option value="crop_warning" data-i18n="filter.compatCrop">裁切提示</option>
             </select>
             <label class="check"><input id="onlyUnselected" type="checkbox"> <span data-i18n="filter.onlyUnselected">只看未选择</span></label>
+            <label class="check"><input id="onlySelected" type="checkbox"> <span data-i18n="filter.onlySelected">只看已选</span></label>
             <label class="check" data-i18n-title="filter.hideSameContentTitle" title="多个 Mod 正式文件哈希相同，仅路径不同"><input id="hideSameContent" type="checkbox" checked> <span data-i18n="filter.hideSameContent">隐藏同内容冲突</span> <span class="info-icon" data-i18n-title="filter.hideSameContentHint" title="仅隐藏内容完全相同的多 Mod 正式文件重复，可自动合并">i</span></label>
           </div>
         </details>
@@ -134,6 +144,15 @@
     <button id="exportModsBtn" class="primary" data-i18n="action.export">导出整理后的 Mod 文件夹</button>
   </footer>
 
+  <div id="anm2EditModal" class="anm2-edit-modal hidden" role="dialog" aria-modal="true">
+    <div class="anm2-edit-window">
+      <div class="anm2-edit-head">
+        <h3 data-i18n="anm2edit.title">ANM2 图层编辑</h3>
+        <button type="button" id="anm2EditClose" class="modal-close" data-i18n-aria-label="modal.close" aria-label="关闭">×</button>
+      </div>
+      <div id="anm2EditBody"></div>
+    </div>
+  </div>
   <div id="imageModal" class="image-modal hidden">
     <div class="modal-toolbar">
       <button id="zoomOut" data-i18n="modal.zoomOut" data-i18n-title="modal.zoomOut" title="缩小">−</button>
@@ -148,6 +167,6 @@
   </div>
   <div id="toast" class="toast hidden"></div>
   <script src="/static/i18n.js?v=1"></script>
-  <script src="/static/app.js?v=43"></script>
+  <script src="/static/app.js?v=44"></script>
 </body>
 </html>

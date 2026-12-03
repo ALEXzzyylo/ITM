@@ -16,6 +16,7 @@ from .anm2_profile import diff_anm2_profiles, png_size, profile_anm2, validate_c
 from .catalog import VanillaCatalog, VISUAL_EXTS
 
 RESOURCE_PREFIXES = ("content/", "resources/", "resources-dlc3/", "resources.zh/")
+COSTUME_DIR = "gfx/characters/costumes/"
 
 
 def logical_path(rel: str) -> str:
@@ -36,6 +37,18 @@ def canonical_logical_path(path: str) -> str:
     return p.with_name(match.group(1) + p.suffix).as_posix()
 
 
+
+
+def costume_naming_key(path: str) -> str:
+    directory, _, filename = path.replace("\\", "/").rpartition("/")
+    stem, dot, ext = filename.rpartition(".")
+    if not dot:
+        stem, ext = filename, ""
+    normalized = re.sub(r"[\s_-]+", "_", stem)
+    suffix = f".{ext.lower()}" if dot else ""
+    return f"{directory}/{normalized}{suffix}"
+
+
 def file_hash(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -44,57 +57,81 @@ def file_hash(path: Path) -> str:
     return h.hexdigest()
 
 
-def _windows_change_time_ns(path: Path) -> int:
-    from ctypes import wintypes
+_WIN_CHANGE_TIME_API = None
 
-    class FileBasicInfo(ctypes.Structure):
-        _fields_ = [
-            ("CreationTime", ctypes.c_longlong),
-            ("LastAccessTime", ctypes.c_longlong),
-            ("LastWriteTime", ctypes.c_longlong),
-            ("ChangeTime", ctypes.c_longlong),
-            ("FileAttributes", wintypes.DWORD),
+
+def _win_change_time_api():
+    global _WIN_CHANGE_TIME_API
+    if _WIN_CHANGE_TIME_API is None:
+        from ctypes import wintypes
+
+        class FileBasicInfo(ctypes.Structure):
+            _fields_ = [
+                ("CreationTime", ctypes.c_longlong),
+                ("LastAccessTime", ctypes.c_longlong),
+                ("LastWriteTime", ctypes.c_longlong),
+                ("ChangeTime", ctypes.c_longlong),
+                ("FileAttributes", wintypes.DWORD),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
         ]
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        kernel32.GetFileInformationByHandleEx.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        _WIN_CHANGE_TIME_API = (kernel32, FileBasicInfo)
+    return _WIN_CHANGE_TIME_API
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateFileW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        ctypes.c_void_p,
-        wintypes.DWORD,
-        wintypes.DWORD,
-        wintypes.HANDLE,
-    ]
-    kernel32.CreateFileW.restype = wintypes.HANDLE
-    kernel32.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
-    kernel32.GetFileInformationByHandleEx.restype = wintypes.BOOL
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    handle = kernel32.CreateFileW(str(path), 0x80, 0x07, None, 3, 0x02000000, None)
-    if handle == -1:
+
+def _windows_change_time_from_handle(handle: int) -> int:
+    kernel32, FileBasicInfo = _win_change_time_api()
+    info = FileBasicInfo()
+    if not kernel32.GetFileInformationByHandleEx(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):
         return 0
-    try:
-        info = FileBasicInfo()
-        if not kernel32.GetFileInformationByHandleEx(handle, 0, ctypes.byref(info), ctypes.sizeof(info)):
-            return 0
-        return info.ChangeTime * 100
-    finally:
-        kernel32.CloseHandle(handle)
+    return info.ChangeTime * 100
 
 
-def file_signature(path: Path) -> dict:
-    stat = path.stat()
-    change_time = _windows_change_time_ns(path) if os.name == "nt" else stat.st_ctime_ns
+def file_signature(path: Path | str) -> dict:
+    raw = os.fspath(path)
     sample_size = 4096
-    if stat.st_size <= sample_size * 3:
-        sample = path.read_bytes()
+    if os.name == "nt":
+        import msvcrt
+
+        fd = os.open(raw, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+        try:
+            stat = os.fstat(fd)
+            change_time = _windows_change_time_from_handle(msvcrt.get_osfhandle(fd))
+            if stat.st_size <= sample_size * 3:
+                sample = os.read(fd, stat.st_size)
+            else:
+                parts = []
+                for offset in (0, max(0, stat.st_size // 2 - sample_size // 2), max(0, stat.st_size - sample_size)):
+                    os.lseek(fd, offset, os.SEEK_SET)
+                    parts.append(os.read(fd, sample_size))
+                sample = b"".join(parts)
+        finally:
+            os.close(fd)
     else:
-        parts = []
-        with path.open("rb") as handle:
-            for offset in (0, max(0, stat.st_size // 2 - sample_size // 2), max(0, stat.st_size - sample_size)):
-                handle.seek(offset)
-                parts.append(handle.read(sample_size))
-        sample = b"".join(parts)
+        stat = os.stat(raw)
+        change_time = stat.st_ctime_ns
+        with open(raw, "rb") as handle:
+            if stat.st_size <= sample_size * 3:
+                sample = handle.read()
+            else:
+                parts = []
+                for offset in (0, max(0, stat.st_size // 2 - sample_size // 2), max(0, stat.st_size - sample_size)):
+                    handle.seek(offset)
+                    parts.append(handle.read(sample_size))
+                sample = b"".join(parts)
     return {
         "size": stat.st_size,
         "mtime_ns": stat.st_mtime_ns,
@@ -113,6 +150,7 @@ def find_gfx_root(file_path: Path) -> Optional[Path]:
 
 
 DependencyResolver = Callable[[str, list[str]], tuple[str, Path] | None]
+ANM2_SPEC_VERSION = 2
 
 
 def _anm2_specs_from_root(root: ET.Element, file_path: Path) -> list[dict]:
@@ -126,9 +164,19 @@ def _anm2_specs_from_root(root: ET.Element, file_path: Path) -> list[dict]:
     specs = []
     for sheet in root.findall("./Content/Spritesheets/Spritesheet"):
         raw = sheet.get("Path", "").replace("\\", "/")
-        if not raw or raw.startswith("/") or Path(raw).is_absolute() or ".." in Path(raw).parts:
+        if not raw or raw.startswith("/") or Path(raw).is_absolute():
             continue
         raw = posixpath.normpath(raw)
+        if ".." in Path(raw).parts:
+            if not gfx_root:
+                continue
+            try:
+                candidate = (file_path.parent / raw).resolve()
+                logical = candidate.relative_to(gfx_root.resolve()).as_posix()
+            except (OSError, ValueError):
+                continue
+            specs.append({"id": sheet.get("Id", ""), "raw": raw, "logical": logical, "candidates": [(logical, candidate)]})
+            continue
         if raw.lower().startswith("gfx/"):
             logicals = [raw[4:]]
         else:
@@ -156,9 +204,22 @@ def anm2_dependency_specs(file_path: Path) -> list[dict]:
     return load_anm2_specs(file_path)
 
 
-def resolve_anm2_dependency(spec: dict, resolver: DependencyResolver | None = None) -> tuple[str, Path]:
+def _cached_exists(path: Path, cache: dict[str, bool] | None) -> bool:
+    if cache is None:
+        return path.exists()
+    key = os.path.abspath(str(path))
+    if key not in cache:
+        cache[key] = path.exists()
+    return cache[key]
+
+
+def resolve_anm2_dependency(
+    spec: dict,
+    resolver: DependencyResolver | None = None,
+    exists_cache: dict[str, bool] | None = None,
+) -> tuple[str, Path]:
     for logical, candidate in spec["candidates"]:
-        if candidate.exists():
+        if _cached_exists(candidate, exists_cache):
             return logical, candidate
     if resolver:
         resolved = resolver(spec["raw"], [logical for logical, _ in spec["candidates"]])
@@ -167,39 +228,64 @@ def resolve_anm2_dependency(spec: dict, resolver: DependencyResolver | None = No
     return spec["logical"], spec["candidates"][0][1]
 
 
-def anm2_dependency_details_from_specs(specs: list[dict], resolver: DependencyResolver | None = None) -> list[tuple[str, Path]]:
-    return [resolve_anm2_dependency(spec, resolver) for spec in specs]
+def anm2_dependency_details_from_specs(
+    specs: list[dict],
+    resolver: DependencyResolver | None = None,
+    exists_cache: dict[str, bool] | None = None,
+) -> list[tuple[str, Path]]:
+    if not specs:
+        return []
+    return [resolve_anm2_dependency(spec, resolver, exists_cache) for spec in specs]
 
 
-def anm2_dependency_details(file_path: Path, resolver: DependencyResolver | None = None) -> list[tuple[str, Path]]:
-    return anm2_dependency_details_from_specs(anm2_dependency_specs(file_path), resolver)
+def anm2_dependency_details(
+    file_path: Path,
+    resolver: DependencyResolver | None = None,
+    exists_cache: dict[str, bool] | None = None,
+) -> list[tuple[str, Path]]:
+    return anm2_dependency_details_from_specs(anm2_dependency_specs(file_path), resolver, exists_cache)
 
 
 def anm2_dependencies(file_path: Path, resolver: DependencyResolver | None = None) -> list[str]:
     return [logical for logical, _ in anm2_dependency_details(file_path, resolver)]
 
 
-def anm2_spritesheet_details_from_specs(specs: list[dict], resolver: DependencyResolver | None = None) -> list[dict]:
+def anm2_spritesheet_details_from_specs(
+    specs: list[dict],
+    resolver: DependencyResolver | None = None,
+    exists_cache: dict[str, bool] | None = None,
+) -> list[dict]:
+    if not specs:
+        return []
     details = []
     for spec in specs:
-        logical, candidate = resolve_anm2_dependency(spec, resolver)
+        logical, candidate = resolve_anm2_dependency(spec, resolver, exists_cache)
         details.append({
             "id": spec["id"],
             "logical": logical,
-            "path": str(candidate.resolve()),
-            "exists": candidate.exists(),
+            "path": os.path.abspath(str(candidate)),
+            "exists": _cached_exists(candidate, exists_cache),
         })
     return details
 
 
-def anm2_spritesheet_details(file_path: Path, resolver: DependencyResolver | None = None) -> list[dict]:
-    return anm2_spritesheet_details_from_specs(anm2_dependency_specs(file_path), resolver)
+def anm2_spritesheet_details(
+    file_path: Path,
+    resolver: DependencyResolver | None = None,
+    exists_cache: dict[str, bool] | None = None,
+) -> list[dict]:
+    return anm2_spritesheet_details_from_specs(anm2_dependency_specs(file_path), resolver, exists_cache)
 
 
-def preview_images_from_specs(specs: list[dict], max_images: int = 8, resolver: DependencyResolver | None = None) -> list[str]:
+def preview_images_from_specs(
+    specs: list[dict],
+    max_images: int = 8,
+    resolver: DependencyResolver | None = None,
+    exists_cache: dict[str, bool] | None = None,
+) -> list[str]:
     images = []
-    for _, candidate in anm2_dependency_details_from_specs(specs, resolver):
-        if candidate.exists() and candidate.suffix.lower() in {".png", ".jpg", ".jpeg"}:
+    for _, candidate in anm2_dependency_details_from_specs(specs, resolver, exists_cache):
+        if _cached_exists(candidate, exists_cache) and candidate.suffix.lower() in {".png", ".jpg", ".jpeg"}:
             images.append(str(candidate))
         if len(images) >= max_images:
             break
@@ -210,12 +296,18 @@ def preview_images(file_path: Path, max_images: int = 8, resolver: DependencyRes
     return preview_images_for_file(file_path, anm2_dependency_specs(file_path), max_images, resolver)
 
 
-def preview_images_for_file(file_path: Path, specs: list[dict], max_images: int = 8, resolver: DependencyResolver | None = None) -> list[str]:
+def preview_images_for_file(
+    file_path: Path,
+    specs: list[dict],
+    max_images: int = 8,
+    resolver: DependencyResolver | None = None,
+    exists_cache: dict[str, bool] | None = None,
+) -> list[str]:
     if file_path.suffix.lower() in {".png", ".jpg", ".jpeg"}:
         return [str(file_path)]
     if file_path.suffix.lower() != ".anm2":
         return []
-    return preview_images_from_specs(specs, max_images, resolver)
+    return preview_images_from_specs(specs, max_images, resolver, exists_cache)
 
 
 def serialize_anm2_specs(specs: list[dict]) -> list[dict]:
@@ -292,17 +384,44 @@ def scan_mods(
     previous: ScanResult | None = None,
     force: bool = False,
     include_backup_only: bool = True,
+    include_backup_compare: bool = True,
     mod_order: list[str] | None = None,
+    changed_paths: set[str] | None = None,
+    affected_logicals: set[str] | None = None,
 ) -> ScanResult:
     occurrences: dict[str, list[dict]] = defaultdict(list)
     logical_display: dict[str, str] = {}
     mod_dirs = [p for p in mods_dir.iterdir() if p.is_dir()]
     ordered_mod_names = mod_order if mod_order is not None else [path.name for path in mod_dirs]
     mod_rank = {name: index for index, name in enumerate(ordered_mod_names)}
-    backup_mod_dirs = [p for p in backup_dir.iterdir() if p.is_dir()] if backup_dir and backup_dir.exists() else []
     roots = [(mods_dir, "")]
     if backup_dir and backup_dir.exists():
         roots.append((backup_dir, "备份/"))
+    normalized_roots = [
+        (os.path.normcase(os.path.abspath(str(root))), str(root))
+        for root, _ in roots
+    ]
+
+    def logical_from_scanned_path(raw: str) -> str | None:
+        absolute = os.path.abspath(str(raw))
+        normalized = os.path.normcase(absolute)
+        for root_normalized, root in normalized_roots:
+            if normalized == root_normalized or not normalized.startswith(root_normalized + os.sep):
+                continue
+            rel = os.path.relpath(absolute, root).replace(os.sep, "/")
+            _, _, mod_rel = rel.partition("/")
+            if not mod_rel:
+                return None
+            logical = logical_path(mod_rel)
+            if not logical.lower().startswith("gfx/"):
+                return None
+            return canonical_logical_path(logical)
+        return None
+
+    declared_changes = None
+    if changed_paths is not None:
+        declared_changes = {os.path.normcase(os.path.abspath(str(path))) for path in changed_paths}
+    external_changed: set[str] = set()
     visual_files = 0
     backup_visual_files = 0
     copy_suffix_files = 0
@@ -314,14 +433,35 @@ def scan_mods(
 
     def get_file_data(path: Path, scope: str = "mod"):
         nonlocal scanned_files, reused_files
-        key = str(path.resolve())
+        key = os.path.abspath(str(path))
         if key in file_data_memo:
             return file_data_memo[key]
-        signature = file_signature(path)
         cached = previous_cache.get(key)
+        signature = file_signature(path)
+        if (
+            declared_changes is not None
+            and scope == "mod"
+            and os.path.normcase(key) not in declared_changes
+            and (
+                cached is None
+                or cached.get("signature") != signature
+                or cached.get("scope") != scope
+                or "anm2_profile" not in cached
+                or cached.get("spec_version") != ANM2_SPEC_VERSION
+            )
+        ):
+            external_changed.add(key)
         if cached and cached.get("signature") == signature and cached.get("scope") == scope and "anm2_profile" in cached:
-            specs = deserialize_anm2_specs(cached.get("anm2_specs"), path)
             profile = cached.get("anm2_profile")
+            if cached.get("spec_version") == ANM2_SPEC_VERSION:
+                specs = deserialize_anm2_specs(cached.get("anm2_specs"), path)
+            else:
+                specs = load_anm2_specs(path)
+                cached = {
+                    **cached,
+                    "anm2_specs": serialize_anm2_specs(specs),
+                    "spec_version": ANM2_SPEC_VERSION,
+                }
             file_cache[key] = cached
             reused_files += 1
             result = (cached["hash"], specs, profile)
@@ -335,60 +475,101 @@ def scan_mods(
                 "scope": scope,
                 "anm2_specs": serialize_anm2_specs(specs),
                 "anm2_profile": profile,
+                "spec_version": ANM2_SPEC_VERSION,
             }
             scanned_files += 1
             result = (digest, specs, profile)
         file_data_memo[key] = result
         return result
 
+    def record_file(file: Path, mod: Path, label_prefix: str):
+        nonlocal visual_files, backup_visual_files, copy_suffix_files
+        if file.suffix.lower() not in VISUAL_EXTS or not file.is_file():
+            return
+        mod_text = str(mod)
+        file_text = str(file)
+        if file_text.startswith(mod_text + os.sep):
+            original_rel = file_text[len(mod_text) + 1:].replace(os.sep, "/")
+        else:
+            original_rel = file.relative_to(mod).as_posix()
+        if re.match(r"^resources\.[^/]+/", original_rel, re.IGNORECASE):
+            return
+        logical = logical_path(original_rel)
+        if not logical.lower().startswith("gfx/"):
+            return
+        canonical = canonical_logical_path(logical)
+        key = canonical
+        is_copy = canonical != logical
+        if label_prefix:
+            backup_visual_files += 1
+        else:
+            visual_files += 1
+        if is_copy:
+            copy_suffix_files += 1
+        if not is_copy:
+            logical_display.setdefault(key, canonical)
+        target_rel = Path(original_rel).with_name(Path(canonical).name).as_posix()
+        digest, specs, profile = get_file_data(file)
+        occurrences[key].append(
+            {
+                "mod": label_prefix + mod.name,
+                "target_mod": mod.name,
+                "file": str(file),
+                "original_rel": original_rel,
+                "target_rel": target_rel,
+                "logical": canonical,
+                "is_copy": is_copy,
+                "hash": digest,
+                "anm2_specs": specs,
+                "anm2_profile": profile,
+            }
+        )
+
     for root, label_prefix in roots:
         for mod in [p for p in root.iterdir() if p.is_dir()]:
             for file in mod.rglob("*"):
-                if not file.is_file() or file.suffix.lower() not in VISUAL_EXTS:
-                    continue
-                original_rel = file.relative_to(mod).as_posix()
-                if re.match(r"^resources\.[^/]+/", original_rel, re.IGNORECASE):
-                    continue
-                logical = logical_path(original_rel)
-                if not logical.lower().startswith("gfx/"):
-                    continue
-                canonical = canonical_logical_path(logical)
-                key = canonical
-                is_copy = canonical != logical
-                if label_prefix:
-                    backup_visual_files += 1
-                else:
-                    visual_files += 1
-                if is_copy:
-                    copy_suffix_files += 1
-                else:
-                    logical_display.setdefault(key, canonical)
-                target_rel = Path(original_rel).with_name(Path(canonical).name).as_posix()
-                digest, specs, profile = get_file_data(file)
-                occurrences[key].append(
-                    {
-                        "mod": label_prefix + mod.name,
-                        "target_mod": mod.name,
-                        "file": str(file),
-                        "original_rel": original_rel,
-                        "target_rel": target_rel,
-                        "logical": canonical,
-                        "is_copy": is_copy,
-                        "hash": digest,
-                        "anm2_specs": specs,
-                        "anm2_profile": profile,
-                    }
-                )
+                record_file(file, mod, label_prefix)
+
+    occurrences_lower: dict[str, list[dict]] = defaultdict(list)
+    for logical_key, entries in occurrences.items():
+        occurrences_lower[logical_key.lower()].extend(entries)
+    dependency_exists_cache: dict[str, bool] = {}
+    path_to_mod = {
+        os.path.abspath(entry["file"]): entry["mod"]
+        for items in occurrences.values()
+        for entry in items
+    }
+    catalog_record_cache: dict[str, object | None] = {}
+
+    def catalog_record(logical: str):
+        if logical not in catalog_record_cache:
+            catalog_record_cache[logical] = catalog.get(logical)
+        return catalog_record_cache[logical]
 
     current_mod_keys = {key for key, item in file_cache.items() if item.get("scope") == "mod"}
     previous_mod_keys = {key for key, item in previous_cache.items() if item.get("scope") == "mod"}
+    external_logicals: set[str] = set()
+    external_unmapped = False
+    if declared_changes is not None:
+        for key in previous_mod_keys - current_mod_keys:
+            if os.path.normcase(key) not in declared_changes:
+                external_changed.add(key)
+        for raw in external_changed:
+            logical = logical_from_scanned_path(raw)
+            if logical is None:
+                external_unmapped = True
+            else:
+                external_logicals.add(logical)
     if (
         previous
+        and previous.groups
         and not force
+        and changed_paths is None
         and scanned_files == 0
         and current_mod_keys == previous_mod_keys
         and previous.stats.get("include_vanilla_only") == include_vanilla_only
         and previous.stats.get("include_backup_only") == include_backup_only
+        and previous.stats.get("include_backup_compare", True) == include_backup_compare
         and previous.stats.get("mod_order") == ordered_mod_names
     ):
         stats = {
@@ -401,23 +582,59 @@ def scan_mods(
         result.slots_by_path = previous.slots_by_path
         return result
 
+    previous_slots = {}
+    affected_lower: set[str] = set()
+    reuse_previous = False
+    if previous is not None and previous.groups and changed_paths is not None and not force:
+        previous_slots = previous.slots_by_path or {
+            slot["path"]: slot
+            for group in previous.groups
+            for slot in group.get("slots", [])
+        }
+        reuse_previous = not external_unmapped and bool(previous_slots) and (
+            previous.stats.get("include_vanilla_only") == include_vanilla_only
+            and previous.stats.get("include_backup_only") == include_backup_only
+            and previous.stats.get("include_backup_compare", True) == include_backup_compare
+            and previous.stats.get("mod_order") == ordered_mod_names
+        )
+    if reuse_previous:
+        affected: set[str] = set(external_logicals)
+        for logical in affected_logicals or ():
+            affected.add(logical)
+        for raw in changed_paths or ():
+            logical = logical_from_scanned_path(raw)
+            if logical is not None:
+                affected.add(logical)
+        affected_lower = {path.lower() for path in affected}
+        for path, slot in previous_slots.items():
+            if path.lower() in affected_lower:
+                continue
+            for source in slot.get("sources", []):
+                for dep in source.get("dependencies", []):
+                    dep_path = dep if dep.lower().startswith("gfx/") else "gfx/" + dep
+                    if dep_path.lower() in affected_lower:
+                        affected.add(path)
+                        affected_lower.add(path.lower())
+                        break
+                else:
+                    continue
+                break
+
     slots = []
     vanilla_only_paths = 0
     backup_only_paths = 0
     backup_compare_paths = 0
+    excluded_backup_only_paths = 0
     case_variants = defaultdict(list)
 
-    def resolve_dependency(source_file: Path, raw: str, logicals: list[str]):
-        source_mod = next((mod.name for mod in mod_dirs if mod == source_file or mod in source_file.parents), "")
-        source_is_backup = not source_mod and any(mod == source_file or mod in source_file.parents for mod in backup_mod_dirs)
-        if source_is_backup:
-            source_mod = next((mod.name for mod in backup_mod_dirs if mod == source_file or mod in source_file.parents), "")
-        source_label = ("备份/" if source_is_backup else "") + source_mod
+    def _resolve_dependency(source_file: Path, raw: str, logicals: list[str]):
+        source_label = path_to_mod.get(os.path.abspath(str(source_file)), "")
+        source_is_backup = source_label.startswith("备份/")
         for logical in logicals:
             catalog_path = logical if logical.lower().startswith("gfx/") else "gfx/" + logical
             entries = occurrences.get(catalog_path, [])
             if not entries:
-                entries = [entry for key, items in occurrences.items() if key.lower() == catalog_path.lower() for entry in items]
+                entries = occurrences_lower.get(catalog_path.lower(), [])
             entries = sorted(
                 entries,
                 key=lambda entry: (
@@ -430,16 +647,34 @@ def scan_mods(
             )
             for entry in entries:
                 candidate = Path(entry["file"])
-                if candidate.exists():
+                if _cached_exists(candidate, dependency_exists_cache):
                     return logical, candidate
-            record = catalog.get(catalog_path)
-            if record and Path(record.abs_path).exists():
-                return logical, Path(record.abs_path)
+            record = catalog_record(catalog_path)
+            if record:
+                record_path = Path(record.abs_path)
+                if _cached_exists(record_path, dependency_exists_cache):
+                    return logical, record_path
         return None
+
+    dependency_resolution_cache: dict[tuple[str, str, tuple[str, ...]], tuple[str, Path] | None] = {}
+
+    def resolve_dependency(source_file: Path, raw: str, logicals: list[str]):
+        cache_key = (str(source_file), raw, tuple(logicals))
+        if cache_key in dependency_resolution_cache:
+            return dependency_resolution_cache[cache_key]
+        resolved = _resolve_dependency(source_file, raw, logicals)
+        dependency_resolution_cache[cache_key] = resolved
+        return resolved
 
     def dependency_data(file_path: Path, specs: list[dict] | None = None):
         specs = specs if specs is not None else load_anm2_specs(file_path)
-        details = anm2_dependency_details_from_specs(specs, lambda raw, logicals: resolve_dependency(file_path, raw, logicals))
+        if not specs:
+            return [], {}
+        details = anm2_dependency_details_from_specs(
+            specs,
+            lambda raw, logicals: resolve_dependency(file_path, raw, logicals),
+            exists_cache=dependency_exists_cache,
+        )
         return (
             [logical for logical, _ in details],
             {logical: str(candidate) for logical, candidate in details if candidate.exists()},
@@ -448,12 +683,6 @@ def scan_mods(
     for key, items in occurrences.items():
         logical = logical_display.get(key, items[0]["logical"])
         case_variants[logical.lower()].append(logical)
-
-    path_to_mod = {
-        str(Path(entry["file"]).resolve()): entry["mod"]
-        for items in occurrences.values()
-        for entry in items
-    }
 
     def analyze_dependencies(source_label: str, profile: dict | None, spritesheets: list[dict]) -> list[dict]:
         issues = []
@@ -469,7 +698,7 @@ def scan_mods(
             size = png_size(Path(sheet["path"]))
             if size:
                 sheet_sizes[sheet_id] = size
-            dep_mod = path_to_mod.get(str(Path(sheet["path"]).resolve()))
+            dep_mod = path_to_mod.get(os.path.abspath(sheet["path"]))
             if source_label != "Vanilla" and dep_mod and dep_mod != source_label:
                 issues.append({
                     "code": "cross_mod_dependency",
@@ -499,11 +728,17 @@ def scan_mods(
 
     for key, items in occurrences.items():
         logical = logical_display.get(key, items[0]["logical"])
+        if reuse_previous and logical.lower() not in affected_lower:
+            previous_slot = previous_slots.get(logical)
+            if previous_slot is not None:
+                previous_slot.pop("naming_variants", None)
+                slots.append(previous_slot)
+                continue
         has_copies = any(item["is_copy"] for item in items)
         by_hash: dict[str, list[dict]] = defaultdict(list)
         for item in items:
             by_hash[item["hash"]].append(item)
-        vanilla = catalog.get(logical)
+        vanilla = catalog_record(logical)
         vanilla_hash = None
         vanilla_specs: list[dict] = []
         vanilla_profile: dict | None = None
@@ -526,14 +761,15 @@ def scan_mods(
         )
         backup_compare = bool(current_entries and backup_entries and not actual_conflict)
         if backup_only:
-            backup_only_paths += 1
             if not include_backup_only:
+                excluded_backup_only_paths += 1
                 continue
         elif not actual_conflict:
             if backup_compare:
-                backup_compare_paths += 1
+                if not include_backup_compare:
+                    continue
             elif include_vanilla_only and vanilla_hash and vanilla_hash not in current_hashes:
-                vanilla_only_paths += 1
+                pass
             else:
                 continue
         if vanilla_hash:
@@ -549,8 +785,16 @@ def scan_mods(
 
         sources = []
         vanilla_dependencies, vanilla_dependency_paths = dependency_data(Path(vanilla.abs_path), vanilla_specs) if vanilla else ([], {})
-        vanilla_spritesheets = anm2_spritesheet_details_from_specs(vanilla_specs, resolver=lambda raw, logicals: resolve_dependency(Path(vanilla.abs_path), raw, logicals)) if vanilla else []
-        vanilla_dependency_issues = analyze_dependencies("Vanilla", vanilla_profile, vanilla_spritesheets)
+        vanilla_spritesheets = anm2_spritesheet_details_from_specs(
+            vanilla_specs,
+            resolver=lambda raw, logicals: resolve_dependency(Path(vanilla.abs_path), raw, logicals),
+            exists_cache=dependency_exists_cache,
+        ) if vanilla else []
+        # Vanilla ANM2s may reference unused layer ids; the game ignores them.
+        vanilla_dependency_issues = [
+            issue for issue in analyze_dependencies("Vanilla", vanilla_profile, vanilla_spritesheets)
+            if issue.get("code") != "missing_animation_layer"
+        ]
         if vanilla and vanilla_hash:
             sources.append(
                 {
@@ -567,7 +811,12 @@ def scan_mods(
                     "original_rel": vanilla.path,
                     "target_rel": vanilla.path,
                     "anm2_path": vanilla.abs_path if Path(vanilla.abs_path).suffix.lower() == ".anm2" else None,
-                    "previews": preview_images_for_file(Path(vanilla.abs_path), vanilla_specs, resolver=lambda raw, logicals: resolve_dependency(Path(vanilla.abs_path), raw, logicals)),
+                    "previews": preview_images_for_file(
+                        Path(vanilla.abs_path),
+                        vanilla_specs,
+                        resolver=lambda raw, logicals: resolve_dependency(Path(vanilla.abs_path), raw, logicals),
+                        exists_cache=dependency_exists_cache,
+                    ),
                     "dependencies": vanilla_dependencies,
                     "dependency_paths": vanilla_dependency_paths,
                     "spritesheets": vanilla_spritesheets,
@@ -588,7 +837,11 @@ def scan_mods(
         for entry in ordered:
             matches_vanilla = bool(vanilla and entry["hash"] == vanilla_hash)
             dependencies, dependency_paths = dependency_data(Path(entry["file"]), entry["anm2_specs"])
-            spritesheets = anm2_spritesheet_details_from_specs(entry["anm2_specs"], resolver=lambda raw, logicals: resolve_dependency(Path(entry["file"]), raw, logicals))
+            spritesheets = anm2_spritesheet_details_from_specs(
+                entry["anm2_specs"],
+                resolver=lambda raw, logicals: resolve_dependency(Path(entry["file"]), raw, logicals),
+                exists_cache=dependency_exists_cache,
+            )
             dependency_issues = analyze_dependencies(entry["mod"], entry["anm2_profile"], spritesheets)
             structure_diff = diff_anm2_profiles(vanilla_profile or {}, entry["anm2_profile"] or {}) if vanilla_profile and entry["anm2_profile"] and entry["hash"] != vanilla_hash else {}
             label = entry["mod"] if not entry["is_copy"] else entry["mod"] + " - " + Path(entry["original_rel"]).name
@@ -614,7 +867,12 @@ def scan_mods(
                     "original_rel": entry["original_rel"],
                     "target_rel": entry["target_rel"],
                     "anm2_path": entry["file"] if Path(entry["file"]).suffix.lower() == ".anm2" else None,
-                    "previews": preview_images_for_file(Path(entry["file"]), entry["anm2_specs"], resolver=lambda raw, logicals: resolve_dependency(Path(entry["file"]), raw, logicals)),
+                    "previews": preview_images_for_file(
+                        Path(entry["file"]),
+                        entry["anm2_specs"],
+                        resolver=lambda raw, logicals: resolve_dependency(Path(entry["file"]), raw, logicals),
+                        exists_cache=dependency_exists_cache,
+                    ),
                     "dependencies": dependencies,
                     "dependency_paths": dependency_paths,
                     "spritesheets": spritesheets,
@@ -678,6 +936,67 @@ def scan_mods(
             "sources": sources,
         }
         slots.append(slot)
+
+    def is_vanilla_only(slot: dict) -> bool:
+        if not include_vanilla_only or slot.get("backup_only") or slot.get("backup_compare"):
+            return False
+        current = [source for source in slot.get("sources", []) if not source.get("is_vanilla") and not source.get("is_backup")]
+        vanilla = next((source for source in slot.get("sources", []) if source.get("is_vanilla")), None)
+        if not current or not vanilla or not vanilla.get("hash"):
+            return False
+        runtime = [source for source in current if not source.get("is_copy")]
+        runtime_mods = {(source.get("mods") or [""])[0] for source in runtime}
+        runtime_prefixes = {(source.get("target_rel") or "").split("/", 1)[0].lower() for source in runtime}
+        current_hashes = {source.get("hash") for source in current}
+        actual_conflict = (
+            len(runtime_mods) > 1
+            or len(runtime_prefixes) > 1
+            or len(current_hashes) > 1
+            or any(source.get("is_copy") for source in current)
+        )
+        return not actual_conflict and vanilla.get("hash") not in current_hashes
+
+    vanilla_only_paths = sum(1 for slot in slots if is_vanilla_only(slot))
+    backup_only_paths = sum(1 for slot in slots if slot.get("backup_only")) + excluded_backup_only_paths
+    backup_compare_paths = sum(1 for slot in slots if slot.get("backup_compare"))
+
+    slot_by_path = {slot["path"]: slot for slot in slots}
+    naming_groups: dict[str, list[str]] = defaultdict(list)
+    for slot in slots:
+        if slot["path"].startswith(COSTUME_DIR):
+            naming_groups[costume_naming_key(slot["path"])].append(slot["path"])
+    for paths in naming_groups.values():
+        if len(paths) < 2:
+            continue
+        for path in paths:
+            slot_by_path[path]["naming_variants"] = sorted(other for other in paths if other != path)
+
+    variant_paths = {
+        path.lower(): path
+        for paths in naming_groups.values() for path in paths
+    }
+    reference_map: dict[str, list[dict]] = defaultdict(list)
+    for slot in slots:
+        for source in slot["sources"]:
+            if not source.get("is_effective") or Path(source["file"]).suffix.lower() != ".anm2":
+                continue
+            mod_label = source.get("mods", [source.get("label", "")])[0]
+            for dep in source.get("dependencies", []):
+                dep_path = dep if dep.lower().startswith("gfx/") else "gfx/" + dep
+                variant = variant_paths.get(dep_path.lower())
+                if variant:
+                    reference_map[variant].append({"mod": mod_label, "anm2": slot["path"]})
+    for slot in slots:
+        entries = reference_map.get(slot["path"], [])
+        seen = set()
+        unique = []
+        for entry in entries:
+            marker = (entry["mod"], entry["anm2"])
+            if marker in seen:
+                continue
+            seen.add(marker)
+            unique.append(entry)
+        slot["naming_references"] = unique
 
     slot_paths = {slot["path"] for slot in slots}
     slot_paths_folded = {path.lower(): path for path in slot_paths}
@@ -748,6 +1067,7 @@ def scan_mods(
         "files_reused": reused_files,
         "include_vanilla_only": include_vanilla_only,
         "include_backup_only": include_backup_only,
+        "include_backup_compare": include_backup_compare,
         "mod_order": ordered_mod_names,
         "incremental_hit": False,
         "anm2_dependency_errors": dependency_error_count,
@@ -756,6 +1076,6 @@ def scan_mods(
         "anm2_structure_diffs": structure_diff_count,
     }
     result = ScanResult(str(mods_dir), "", groups, stats)
-    result.slots_by_path = {s["path"]: s for s in slots}
+    result.slots_by_path = slot_by_path
     result.file_cache = file_cache
     return result

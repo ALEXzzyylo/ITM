@@ -6,6 +6,8 @@ const state = {
   selections: {},
   notes: {},
   mixes: {},
+  anm2Edits: {},
+  anm2EditSlotPath: null,
   mixSlotPath: null,
   mixActiveSheet: null,
   storageKey: "",
@@ -15,6 +17,8 @@ const state = {
   uiOptions: {},
 };
 
+let editSession = null;
+
 function escapeHtml(value) {
   return String(value ?? "")
     .replaceAll("&", "&amp;")
@@ -22,6 +26,11 @@ function escapeHtml(value) {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
+}
+
+function badge(className, text, hintKey) {
+  const title = hintKey ? ` title="${escapeHtml(t(hintKey))}"` : "";
+  return `<span class="badge ${className}"${title}>${text}</span>`;
 }
 
 function toast(message, isError = false, top = false) {
@@ -48,12 +57,13 @@ function saveState(dirty = true) {
   if (!state.storageKey) return;
   localStorage.setItem(
     state.storageKey,
-    JSON.stringify({ selections: state.selections, notes: state.notes, mixes: state.mixes, dirty })
+    JSON.stringify({ selections: state.selections, notes: state.notes, mixes: state.mixes, anm2_edits: state.anm2Edits, dirty })
   );
   const payload = JSON.stringify({
     selections: state.selections,
     notes: state.notes,
     mixes: state.mixes,
+    anm2_edits: state.anm2Edits,
     selection_key: state.storageKey,
     dirty,
   });
@@ -66,6 +76,7 @@ const UI_OPTION_IDS = [
   "rebuildCatalog",
   "includeVanillaOnly",
   "includeBackupOnly",
+  "includeBackupCompare",
   "autoNextSlot",
   "applyVisibleOnly",
   "syncBaseToDlc",
@@ -102,12 +113,14 @@ function loadState() {
   state.selections = {};
   state.notes = {};
   state.mixes = {};
+  state.anm2Edits = {};
   if (!state.storageKey) return;
   try {
     const saved = JSON.parse(localStorage.getItem(state.storageKey) || "{}");
     state.notes = saved.notes || {};
     state.selections = saved.dirty ? (saved.selections || {}) : {};
     state.mixes = saved.dirty ? (saved.mixes || {}) : {};
+    state.anm2Edits = saved.dirty ? (saved.anm2_edits || {}) : {};
   } catch (_) {}
 }
 
@@ -130,6 +143,7 @@ async function loadStatus(statusArg = null) {
         state.selections = status.selections || {};
         state.notes = status.notes || {};
         state.mixes = status.mixes || {};
+        state.anm2Edits = status.anm2_edits || {};
       }
       $("status").textContent = t("status.ready");
       if (status.cache_time) toast(t("toast.cacheLoaded"), false, true);
@@ -224,7 +238,8 @@ function inferGameDir(modsDir) {
   return separator >= 0 ? normalized.slice(0, separator) : normalized;
 }
 
-async function scan() {
+async function scan(options = {}) {
+  const quiet = Boolean(options && options.quiet === true);
   const modsDir = $("modsDir").value.trim();
   const gameDir = inferGameDir(modsDir);
   const vanillaDir = $("vanillaDir").value.trim();
@@ -248,6 +263,8 @@ async function scan() {
         rebuild_catalog: $("rebuildCatalog").checked,
         include_vanilla_only: $("includeVanillaOnly").checked,
         include_backup_only: $("includeBackupOnly").checked,
+      include_backup_compare: $("includeBackupCompare").checked,
+        include_backup_compare: $("includeBackupCompare").checked,
       }),
     });
     state.modsDir = result.status?.mods_dir || modsDir;
@@ -261,7 +278,7 @@ async function scan() {
     $("status").textContent = t("status.scanDone");
     renderStats(result.stats);
     await loadConflicts();
-    toast(t("toast.scanDone"));
+    if (!quiet) toast(t("toast.scanDone"));
   } catch (error) {
     $("status").textContent = t("status.scanFailed");
     toast(error.message, true);
@@ -290,13 +307,13 @@ function renderStats(stats) {
   const realConflicts = state.groups.length
     ? visibleConflicts.length
     : Math.max(0, (stats.conflict_paths || 0) - (types.redundant_copies || 0) - (types.backup_only || 0) - (types.backup_compare || 0) - hiddenSameContent);
+  const isRedundant = isRedundantOnly();
   const visibleGroups = state.groups.length
-    ? new Set(($("typeFilter").value === "redundant_copies" ? allSlots.filter((slot) => slot.conflict_type === "redundant_copies") : visibleConflicts).map((slot) => slot.group_key)).size
+    ? new Set((isRedundant ? allSlots.filter((slot) => slot.conflict_type === "redundant_copies") : visibleConflicts).map((slot) => slot.group_key)).size
     : (stats.conflict_groups || 0);
   $("mergeSameContentBtn").textContent = sameContentCount
     ? t("stats.mergeSameContentCount", { n: sameContentCount })
     : t("stats.mergeSameContent");
-  const isRedundant = $("typeFilter").value === "redundant_copies";
   const summary = selectionSummary(isRedundant ? "redundant" : "conflicts");
   const selectedTotal = Object.keys(state.selections).length;
   const selectionLabel = summary.total === 0
@@ -327,7 +344,7 @@ function renderStats(stats) {
     <div class="stats-primary">
       <span class="selection-summary ${summary.unresolved ? "attention" : "complete"}">${selectionLabel}</span>
       <span><b>${selectedTotal}</b> ${t("stats.selected", { n: selectedTotal })}</span>
-      <span><b>${realConflicts}</b> ${t("stats.realConflicts", { n: realConflicts })}</span>
+      <button type="button" class="stats-link" data-real-conflicts title="${escapeHtml(t("stats.realConflictsHint"))}"><b>${realConflicts}</b> ${t("stats.realConflicts", { n: realConflicts })}</button>
       <span><b>${visibleGroups}</b> ${t("stats.groups", { n: visibleGroups })}</span>
     </div>
     <div class="stats-details">${detailStats}</div>
@@ -347,31 +364,72 @@ async function loadConflicts() {
   renderGroupList();
   const first = filteredGroups()[0]?.group_key || null;
   selectGroup(state.activeGroup && filteredGroups().some((g) => g.group_key === state.activeGroup) ? state.activeGroup : first);
+  if (editSession) closeAnm2Edit();
 }
 
 function isHiddenSameContent(slot) {
   return $("hideSameContent").checked && slot.same_content_only;
 }
 
-function visibleSlots(group, respectOnlyUnselected = true) {
-  return group.slots.filter((slot) =>
-    (!respectOnlyUnselected || !$("onlyUnselected").checked || !state.selections[slot.path]) && !isHiddenSameContent(slot)
-  );
+const REAL_CONFLICT_TYPES = new Set([
+  "cross_mod_same_namespace",
+  "cross_mod_dlc_override",
+  "intra_mod_dlc_fallback",
+  "intra_mod_override",
+]);
+const ALL_CONFLICT_TYPES = [...REAL_CONFLICT_TYPES, "redundant_copies", "backup_only", "backup_compare"];
+
+function selectedTypes() {
+  return new Set([...document.querySelectorAll("[data-type-filter]:checked")].map((input) => input.value));
+}
+
+function setSelectedTypes(values) {
+  const types = new Set(values);
+  document.querySelectorAll("[data-type-filter]").forEach((input) => {
+    input.checked = types.has(input.value);
+  });
+}
+
+function isDefaultTypeSelection() {
+  const types = selectedTypes();
+  return types.size === REAL_CONFLICT_TYPES.size && [...REAL_CONFLICT_TYPES].every((type) => types.has(type));
+}
+
+function isRedundantOnly() {
+  const types = selectedTypes();
+  return types.size === 1 && types.has("redundant_copies");
+}
+
+function slotMatchesTypeFilter(slot) {
+  const types = selectedTypes();
+  return !types.size || types.has(slot.conflict_type);
+}
+
+function slotMatchesActiveCompatibility(slot) {
+  const filter = $("compatibilityFilter").value;
+  return !filter || slotMatchesCompatibilityFilter(slot, filter);
+}
+
+function visibleSlots(group, respectSelectionFilters = true) {
+  const onlySelected = $("onlySelected").checked;
+  return group.slots.filter((slot) => {
+    if (isHiddenSameContent(slot) || !slotMatchesTypeFilter(slot) || !slotMatchesActiveCompatibility(slot)) return false;
+    if (respectSelectionFilters) {
+      const selected = Boolean(state.selections[slot.path]);
+      if ($("onlyUnselected").checked && selected) return false;
+      if (onlySelected && !selected) return false;
+    }
+    return true;
+  });
 }
 
 function filteredGroups(respectOnlyUnselected = true) {
   const query = $("searchBox").value.trim().toLowerCase();
   const category = $("categoryFilter").value;
-  const type = $("typeFilter").value;
   return state.groups.filter((group) => {
     const slots = visibleSlots(group, respectOnlyUnselected);
     if (!slots.length) return false;
     if (category && group.category !== category) return false;
-    if (type === "conflicts" && !slots.some((slot) => ["cross_mod_same_namespace", "cross_mod_dlc_override", "intra_mod_dlc_fallback", "intra_mod_override", "backup_only", "backup_compare"].includes(slot.conflict_type))) return false;
-    if (type === "redundant_copies" && !slots.some((slot) => slot.conflict_type === "redundant_copies")) return false;
-    if (type && !["conflicts", "redundant_copies"].includes(type) && !slots.some((slot) => slot.conflict_type === type)) return false;
-    const compatibility = $("compatibilityFilter").value;
-    if (compatibility && !slots.some((slot) => slotMatchesCompatibilityFilter(slot, compatibility))) return false;
     if (!query) return true;
     const haystack = [group.title, group.group_key, ...slots.map((s) => s.path)].join(" ").toLowerCase();
     return haystack.includes(query);
@@ -404,9 +462,10 @@ function centerActiveGroup() {
 function updateFilterCount() {
   let count = 0;
   if ($("categoryFilter").value) count += 1;
-  if ($("typeFilter").value !== "conflicts") count += 1;
+  if (!isDefaultTypeSelection()) count += 1;
   if ($("compatibilityFilter").value) count += 1;
   if ($("onlyUnselected").checked) count += 1;
+  if ($("onlySelected").checked) count += 1;
   if (!$("hideSameContent").checked) count += 1;
   $("filterCount").textContent = count ? String(count) : "";
 }
@@ -426,11 +485,12 @@ function refreshVisibleGroup(preserveDetailScroll = false, centerActive = false)
 function renderGroupList() {
   const groups = filteredGroups();
   $("groupList").innerHTML = groups.map((group) => {
-    const completionSlots = group.slots.filter((slot) => !isHiddenSameContent(slot));
+    const completionSlots = visibleSlots(group, false);
     const selectedCount = completionSlots.filter((slot) => state.selections[slot.path]).length;
     const complete = selectedCount === completionSlots.length && selectedCount > 0;
+    const hasEdit = group.slots.some((slot) => state.anm2Edits[slot.path]);
     return `<button class="group-item ${group.group_key === state.activeGroup ? "active" : ""} ${selectedCount ? "has-selection" : ""} ${complete ? "complete" : ""}" data-group="${escapeHtml(group.group_key)}">
-      <span class="title">${escapeHtml(group.title)}</span>
+      <span class="title">${escapeHtml(group.title)}${hasEdit ? ` <span class="badge edit">${t("group.pendingEdit")}</span>` : ""}</span>
       <span class="meta">${escapeHtml(group.category)} · ${escapeHtml(t("group.slotCount", { n: completionSlots.length }))}</span>
       <span class="selection-state">${complete ? t("group.allSelected") : selectedCount ? escapeHtml(t("group.selectedCount", { selected: selectedCount, total: completionSlots.length })) : escapeHtml(t("group.noneSelected"))}</span>
     </button>`;
@@ -469,6 +529,25 @@ function displaySourceLabel(source) {
   return label;
 }
 
+function sourceMediaMarkup(source) {
+  const previews = (source.previews || []).map((path) =>
+    `<img loading="lazy" src="/api/image?path=${encodeURIComponent(path)}" alt="">`
+  ).join("");
+  return source.anm2_path
+    ? `<div class="anm2-preview" data-path="${escapeHtml(source.anm2_path)}" data-mode="sheets">
+        <div class="preview-mode"><button type="button" data-preview-mode="sheets" class="active">${t("source.sheetTab")}</button><button type="button" data-preview-mode="animation">${t("source.animationTab")}</button><button type="button" data-preview-mode="regions">${t("source.regionTab")}</button><button type="button" data-preview-speed>0.5×</button><button type="button" data-preview-step title="${escapeHtml(t("source.stepFramesHint"))}">${t("source.stepFrames")}</button></div>
+        <div class="anm2-sheets">${previews || `<span class="hash">${t("source.noTextures")}</span>`}</div>
+        <div class="anm2-stage hidden"><select data-animation-select aria-label="${escapeHtml(t("source.chooseAnimation"))}"></select><canvas width="180" height="180"></canvas><span>${t("source.animationPreview")}</span></div>
+        <div class="anm2-regions hidden">
+          <div class="region-toolbar"><select data-region-animation aria-label="${escapeHtml(t("source.chooseAnimation"))}"></select></div>
+          <div class="region-legend"></div>
+          <div class="region-sheets"></div>
+          <div class="region-note">${t("source.regionHint")}</div>
+        </div>
+      </div>`
+    : `<div class="previews">${previews || `<span class="hash">${t("source.noPreview")}</span>`}</div>`;
+}
+
 function sourceCard(slot, source) {
   const selected = state.selections[slot.path] === source.id;
   const currentVanilla = slot.conflict_type === "backup_only" && source.is_vanilla;
@@ -477,21 +556,12 @@ function sourceCard(slot, source) {
   const structureDiff = source.structure_diff || {};
   const hasStructureDiff = Boolean(structureDiff.missing_layers?.length || structureDiff.missing_animations?.length);
   const restoreIssueCount = source.is_backup ? (source.dependency_issues || []).length + (hasStructureDiff ? 1 : 0) : 0;
-  const previews = (source.previews || []).map((path) =>
-    `<img loading="lazy" src="/api/image?path=${encodeURIComponent(path)}" alt="">`
-  ).join("");
-  const media = source.anm2_path
-    ? `<div class="anm2-preview" data-path="${escapeHtml(source.anm2_path)}" data-mode="sheets">
-        <div class="preview-mode"><button type="button" data-preview-mode="sheets" class="active">${t("source.sheetTab")}</button><button type="button" data-preview-mode="animation">${t("source.animationTab")}</button><button type="button" data-preview-speed>0.5×</button></div>
-        <div class="anm2-sheets">${previews || `<span class="hash">${t("source.noTextures")}</span>`}</div>
-        <div class="anm2-stage hidden"><select data-animation-select aria-label="${escapeHtml(t("source.chooseAnimation"))}"></select><canvas width="180" height="180"></canvas><span>${t("source.animationPreview")}</span></div>
-      </div>`
-    : `<div class="previews">${previews || `<span class="hash">${t("source.noPreview")}</span>`}</div>`;
+  const media = sourceMediaMarkup(source);
   return `<label class="source-card ${selected ? "selected" : ""} ${source.is_effective ? "effective" : ""} ${currentVanilla ? "current" : ""}" data-source-card="${escapeHtml(source.id)}">
     <div class="source-head">
       <input type="radio" name="slot:${escapeHtml(slot.path)}" value="${escapeHtml(source.id)}" ${selected ? "checked" : ""} ${currentVanilla ? "disabled" : ""}>
       <div>
-        <div class="source-title">${escapeHtml(displaySourceLabel(source))}${source.is_vanilla ? `<span class="badge vanilla">${t("source.vanilla")}</span>` : ""}${source.is_backup ? `<span class="badge backup">${t("source.backupRecoverable")}</span>` : ""}${currentVanilla ? `<span class="badge current">${t("source.currentState")}</span>` : ""}${source.is_effective ? `<span class="badge effective">${t("source.effective")}</span>` : ""}${restoreIssueCount ? `<span class="badge info">${t("source.restoreCheck")}</span>` : ""}${dependencyErrors.length ? `<span class="badge error">${t("source.dependencyError")}</span>` : ""}${dependencyInfos.some((issue) => issue.code === "cross_mod_dependency") ? `<span class="badge info">${t("source.mixHint")}</span>` : ""}${hasStructureDiff && !source.is_backup ? `<span class="badge info">${t("source.structureDiff")}</span>` : ""}${source.matches_vanilla ? `<span class="badge vanilla">${t("source.sameAsVanilla")}</span>` : ""}${source.is_copy ? `<span class="badge copy">${t("source.copy")}</span>` : ""}${slot.dlc_priority_source === source.id ? `<span class="badge dlc-priority">${t("source.dlcPriority")}</span>` : ""}</div>
+        <div class="source-title">${escapeHtml(displaySourceLabel(source))}${source.is_vanilla ? badge("vanilla", t("source.vanilla"), "source.hint.vanilla") : ""}${source.is_backup ? badge("backup", t("source.backupRecoverable"), "source.hint.backup") : ""}${currentVanilla ? badge("current", t("source.currentState"), "source.hint.current") : ""}${source.is_effective ? badge("effective", t("source.effective"), "source.hint.effective") : ""}${restoreIssueCount ? badge("info", t("source.restoreCheck"), "source.hint.restoreCheck") : ""}${dependencyErrors.length ? badge("error", t("source.dependencyError"), "source.hint.dependencyError") : ""}${dependencyInfos.some((issue) => issue.code === "cross_mod_dependency") ? badge("info", t("source.mixHint"), "source.hint.mix") : ""}${hasStructureDiff && !source.is_backup ? badge("info", t("source.structureDiff"), "source.hint.structure") : ""}${source.matches_vanilla ? badge("vanilla", t("source.sameAsVanilla"), "source.hint.sameVanilla") : ""}${source.is_copy ? badge("copy", t("source.copy"), "source.hint.copy") : ""}${slot.dlc_priority_source === source.id ? badge("dlc-priority", t("source.dlcPriority"), "source.hint.dlcPriority") : ""}${state.anm2Edits[slot.path]?.target_source_id === source.id ? badge("edit", t("source.pendingEdit"), "source.hint.pendingEdit") : ""}</div>
         <div class="hash">${escapeHtml((source.hash || "").slice(0, 16))}</div>
         <div class="hash">${escapeHtml(source.original_rel || "")}</div>
       </div>
@@ -532,6 +602,7 @@ async function renderAnm2Preview(element, descOverride = null) {
     }));
     const images = Object.fromEntries(imageEntries);
     const speed = Number(element.dataset.speed || "0.5");
+    const stepMode = element.dataset.stepMode !== "0";
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -580,7 +651,7 @@ async function renderAnm2Preview(element, descOverride = null) {
         const frame = track.frames[index];
         const frameDuration = frame.delay / desc.fps * 1000 / speed;
         if (time < elapsed + frameDuration || index === track.frames.length - 1) {
-          if (frame.interpolated && index > 0) {
+          if (!stepMode && frame.interpolated && index > 0) {
             return interpolateFrame(track.frames[index - 1], frame, Math.min(1, Math.max(0, (time - elapsed) / frameDuration)));
           }
           return frame;
@@ -622,6 +693,806 @@ async function renderAnm2Preview(element, descOverride = null) {
   }
 }
 
+function regionLayerColor(index) {
+  const hue = (index * 67) % 360;
+  return { solid: `hsl(${hue} 85% 62%)`, fill: `hsl(${hue} 85% 62% / 0.18)` };
+}
+
+function collectRegionData(desc, animationName) {
+  const layerMap = Object.fromEntries(desc.layers.map((layer) => [layer.id, layer]));
+  const animations = animationName ? desc.animations.filter((animation) => animation.name === animationName) : desc.animations;
+  const byLayer = new Map(desc.layers.map((layer) => [layer.id, { layer, rects: new Map(), animations: new Set() }]));
+  for (const animation of animations) {
+    for (const track of animation.tracks) {
+      let info = byLayer.get(track.layer_id);
+      if (!info) {
+        info = {
+          layer: layerMap[track.layer_id] || { id: track.layer_id, name: "", spritesheet_id: "" },
+          rects: new Map(),
+          animations: new Set(),
+        };
+        byLayer.set(track.layer_id, info);
+      }
+      info.animations.add(animation.name);
+      for (const frame of track.frames) {
+        if (!(frame.width > 0 && frame.height > 0)) continue;
+        const key = `${frame.crop_x},${frame.crop_y},${frame.width},${frame.height}`;
+        let rect = info.rects.get(key);
+        if (!rect) {
+          rect = {
+            x: frame.crop_x,
+            y: frame.crop_y,
+            width: frame.width,
+            height: frame.height,
+            count: 0,
+            animations: new Set(),
+          };
+          info.rects.set(key, rect);
+        }
+        rect.count += 1;
+        rect.animations.add(animation.name);
+      }
+    }
+  }
+  return [...byLayer.values()];
+}
+
+function renderRegionContent(element) {
+  const box = element.querySelector(".anm2-regions");
+  const desc = element._regionDesc;
+  if (!box || !desc) return;
+  const animationName = element.dataset.regionAnimation || "";
+  const infos = collectRegionData(desc, animationName);
+  const hiddenLayers = element._hiddenRegionLayers || (element._hiddenRegionLayers = new Set());
+  const colors = new Map();
+  infos.forEach((info, index) => colors.set(info.layer.id, regionLayerColor(index)));
+  const legend = infos.map((info) => {
+    const id = info.layer.id;
+    const color = colors.get(id);
+    const layerName = info.layer.name || `#${id}`;
+    const sheetText = info.layer.spritesheet_id ? t("source.regionSheetLabel", { id: info.layer.spritesheet_id }) : "";
+    const countText = info.rects.size ? t("source.regionAreaCount", { n: info.rects.size }) : t("source.regionNoFrames");
+    return `<button type="button" class="region-legend-row ${hiddenLayers.has(id) ? "off" : ""}" data-region-layer="${escapeHtml(id)}" style="--region-color:${color.solid}" title="${escapeHtml(t("source.regionLegendHint"))}">
+      <span class="region-swatch"></span>
+      <span class="region-name">${escapeHtml(layerName)}</span>
+      <span class="region-meta">${escapeHtml(sheetText)}${sheetText ? " · " : ""}${escapeHtml(countText)}</span>
+    </button>`;
+  }).join("") || `<div class="hash">${escapeHtml(t("source.regionEmpty"))}</div>`;
+  const sheets = (desc.spritesheets || []).filter((sheet) => sheet.exists);
+  const sheetHtml = sheets.map((sheet) => {
+    const rects = [];
+    for (const info of infos) {
+      if (!info.rects.size || info.layer.spritesheet_id !== sheet.id || !(sheet.width > 0 && sheet.height > 0)) continue;
+      const color = colors.get(info.layer.id);
+      for (const rect of info.rects.values()) {
+        const title = t("source.regionRectLabel", {
+          layer: info.layer.name || `#${info.layer.id}`,
+          animation: [...rect.animations].join(", "),
+          width: rect.width,
+          height: rect.height,
+          x: rect.x,
+          y: rect.y,
+        });
+        rects.push(`<span class="region-rect ${hiddenLayers.has(info.layer.id) ? "hidden" : ""}" data-region-layer="${escapeHtml(info.layer.id)}" style="left:${(rect.x / sheet.width) * 100}%;top:${(rect.y / sheet.height) * 100}%;width:${(rect.width / sheet.width) * 100}%;height:${(rect.height / sheet.height) * 100}%;--region-color:${color.solid};--region-fill:${color.fill};" title="${escapeHtml(title)}"></span>`);
+      }
+    }
+    return `<div class="annotated-sheet" data-sheet-id="${escapeHtml(sheet.id)}">
+      <img src="/api/image?path=${encodeURIComponent(sheet.path)}" alt="">
+      ${rects.length ? `<div class="sheet-overlay">${rects.join("")}</div>` : ""}
+    </div>`;
+  }).join("");
+  box.querySelector(".region-legend").innerHTML = legend;
+  box.querySelector(".region-sheets").innerHTML = sheetHtml || `<div class="hash">${escapeHtml(t("source.regionEmpty"))}</div>`;
+  box.querySelectorAll(".region-legend-row[data-region-layer]").forEach((row) => {
+    const id = row.dataset.regionLayer;
+    const layerRects = () => [...box.querySelectorAll(".region-rect")].filter((rect) => rect.dataset.regionLayer === id);
+    row.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (hiddenLayers.has(id)) hiddenLayers.delete(id); else hiddenLayers.add(id);
+      row.classList.toggle("off", hiddenLayers.has(id));
+      layerRects().forEach((rect) => rect.classList.toggle("hidden", hiddenLayers.has(id)));
+    });
+    row.addEventListener("mouseenter", () => layerRects().forEach((rect) => rect.classList.add("highlight")));
+    row.addEventListener("mouseleave", () => layerRects().forEach((rect) => rect.classList.remove("highlight")));
+  });
+}
+
+async function renderAnm2Regions(element) {
+  const box = element.querySelector(".anm2-regions");
+  if (!box || element.dataset.regionsLoading === "1") return;
+  element.dataset.regionsLoading = "1";
+  const select = box.querySelector("[data-region-animation]");
+  try {
+    const desc = element._regionDesc || await api(`/api/anm2?path=${encodeURIComponent(element.dataset.path)}`);
+    element._regionDesc = desc;
+    select.innerHTML = `<option value="">${escapeHtml(t("source.regionAllAnimations"))}</option>` +
+      desc.animations.map((animation) => `<option value="${escapeHtml(animation.name)}">${escapeHtml(animation.name)}</option>`).join("");
+    select.value = element.dataset.regionAnimation || "";
+    if (!select.dataset.bound) {
+      select.addEventListener("change", () => {
+        element.dataset.regionAnimation = select.value;
+        renderRegionContent(element);
+      });
+      select.dataset.bound = "1";
+    }
+    renderRegionContent(element);
+    element.dataset.regionsLoaded = "1";
+  } catch (error) {
+    box.querySelector(".region-note").textContent = t("preview.failed", { error: error.message });
+  } finally {
+    element.dataset.regionsLoading = "0";
+  }
+}
+
+function editLayerSummary(desc, layerId) {
+  const animations = new Set();
+  const rects = new Set();
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const animation of desc.animations || []) {
+    for (const track of animation.tracks || []) {
+      if (track.layer_id !== layerId) continue;
+      animations.add(animation.name);
+      for (const frame of track.frames || []) {
+        if (!(frame.width > 0 && frame.height > 0)) continue;
+        rects.add(`${frame.crop_x},${frame.crop_y},${frame.width},${frame.height}`);
+        minX = Math.min(minX, frame.crop_x);
+        minY = Math.min(minY, frame.crop_y);
+        maxX = Math.max(maxX, frame.crop_x + frame.width);
+        maxY = Math.max(maxY, frame.crop_y + frame.height);
+      }
+    }
+  }
+  return {
+    animations: [...animations],
+    regions: rects.size,
+    box: rects.size ? `${minX},${minY} ${maxX - minX}×${maxY - minY}` : "—",
+  };
+}
+
+function editCandidateItems(role) {
+  const items = [];
+  const seen = new Set();
+  const groups = role === "target" ? [editSession.targetGroup].filter(Boolean) : state.groups;
+  for (const group of groups) {
+    for (const slot of group.slots) {
+      if (role === "target" && slot.path !== editSession.targetSlot.path) continue;
+      const isTexture = [".png", ".jpg", ".jpeg"].some((ext) => slot.path.toLowerCase().endsWith(ext));
+      if (role === "texture" ? !isTexture : !slot.path.toLowerCase().endsWith(".anm2")) continue;
+      for (const source of slot.sources) {
+        if (role === "target" && (source.is_vanilla || source.is_copy || source.is_backup)) continue;
+        if (role !== "target" && source.is_copy) continue;
+        if (role === "source" && editSession?.target && source.file === editSession.target.source.file) continue;
+        const key = `${slot.path}|${source.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        items.push({ group, slot, source });
+      }
+    }
+  }
+  return items;
+}
+
+function closeAnm2Edit() {
+  const wasActive = Boolean(state.anm2EditSlotPath);
+  editSession = null;
+  state.anm2EditSlotPath = null;
+  $("anm2EditModal").classList.add("hidden");
+  $("anm2EditBody").innerHTML = "";
+  if (wasActive && state.groups.length) refreshVisibleGroup();
+}
+
+function openAnm2EditMode(slotPath) {
+  if (!state.groups.length) {
+    toast(t("empty.scanFirst"), true);
+    return;
+  }
+  if (state.anm2EditSlotPath === slotPath && editSession) {
+    closeAnm2Edit();
+    return;
+  }
+  const group = state.groups.find((entry) => entry.slots.some((slot) => slot.path === slotPath));
+  const slot = group?.slots.find((entry) => entry.path === slotPath);
+  if (!group || !slot) return;
+  state.anm2EditSlotPath = slotPath;
+  editSession = {
+    step: "target",
+    pickerRole: "target",
+    targetSlotPath: slotPath,
+    targetSlot: slot,
+    targetGroup: group,
+    target: null,
+    mode: "remove",
+    kind: "layers",
+    source: null,
+    selected: new Set(),
+    query: "",
+    category: "",
+    previewItem: null,
+    warning: null,
+    loading: false,
+  };
+  $("anm2EditModal").classList.remove("hidden");
+  renderAnm2Edit();
+}
+
+function renderAnm2Edit() {
+  if (!editSession) return;
+  const windowEl = $("anm2EditModal").querySelector(".anm2-edit-window");
+  if (windowEl) windowEl.classList.toggle("picker", editSession.step === "target" || editSession.step === "source");
+  if (editSession.step === "target") renderEditPicker("target");
+  else if (editSession.step === "source") renderEditPicker(editSession.pickerRole || "source");
+  else if (editSession.step === "actions") renderEditActions();
+  else if (editSession.step === "sheets") renderEditSheets();
+  else if (editSession.step === "layers") renderEditLayers();
+  else if (editSession.step === "animations") renderEditAnimations();
+  else if (editSession.step === "warning") renderEditWarning();
+}
+
+function renderEditPicker(role) {
+  editSession.pickerRole = role;
+  const body = $("anm2EditBody");
+  const hint = role === "target"
+    ? t("anm2edit.targetHint")
+    : role === "texture"
+      ? t("anm2edit.textureHint", { sheet: editSession.sheetId || "" })
+      : t("anm2edit.sourceHint", { target: editSession.target?.source?.original_rel || "" });
+  const candidates = editCandidateItems(role);
+  if (role === "target" && !editSession.previewItem && candidates.length === 1) {
+    editSession.previewItem = candidates[0];
+  }
+  const categories = [...new Set(candidates.map((item) => item.group.category).filter(Boolean))].sort();
+  body.innerHTML = `
+    <div class="edit-step-title">${escapeHtml(role === "target" ? t("anm2edit.chooseTarget") : role === "texture" ? t("anm2edit.chooseTexture") : t("anm2edit.chooseSource"))}</div>
+    <div class="edit-step-hint">${escapeHtml(hint)}</div>
+    <div class="edit-picker">
+      <div class="edit-picker-left">
+        <div class="edit-filter-row">
+          <input id="anm2EditSearch" class="edit-search" placeholder="${escapeHtml(t("anm2edit.searchPlaceholder"))}" value="${escapeHtml(editSession.query || "")}">
+          <select id="anm2EditCategory" aria-label="${escapeHtml(t("anm2edit.categoryLabel"))}">
+            <option value="">${escapeHtml(t("anm2edit.allCategories"))}</option>
+            ${categories.map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("")}
+          </select>
+        </div>
+        <div id="anm2EditCount" class="edit-count"></div>
+        <div id="anm2EditList" class="edit-list"></div>
+      </div>
+      <div id="anm2EditPreview" class="edit-picker-right"></div>
+    </div>
+  `;
+  const input = $("anm2EditSearch");
+  input.focus();
+  input.addEventListener("input", () => {
+    editSession.query = input.value;
+    renderEditList(role);
+  });
+  const category = $("anm2EditCategory");
+  category.value = editSession.category || "";
+  category.addEventListener("change", () => {
+    editSession.category = category.value;
+    renderEditList(role);
+  });
+  renderEditList(role, candidates);
+  renderEditPreview(role);
+}
+
+function renderEditList(role, candidates = null) {
+  const list = $("anm2EditList");
+  const count = $("anm2EditCount");
+  if (!list) return;
+  const query = (editSession.query || "").trim().toLowerCase();
+  const category = editSession.category || "";
+  const items = (candidates || editCandidateItems(role)).filter((item) => {
+    if (category && item.group.category !== category) return false;
+    if (!query) return true;
+    return [item.group.title, item.slot.path, item.source.label, item.source.original_rel, item.source.target_rel]
+      .some((value) => String(value || "").toLowerCase().includes(query));
+  });
+  count.textContent = items.length > 300 ? t("anm2edit.resultLimit", { n: items.length }) : t("anm2edit.resultCount", { n: items.length });
+  if (!items.length) {
+    list.innerHTML = `<div class="hash">${escapeHtml(t("anm2edit.noResults"))}</div>`;
+    return;
+  }
+  list.innerHTML = items.slice(0, 300).map((item) => {
+    const active = editSession.previewItem
+      && editSession.previewItem.slot.path === item.slot.path
+      && editSession.previewItem.source.id === item.source.id;
+    return `<button type="button" class="edit-pick-row ${active ? "active" : ""}" data-edit-path="${escapeHtml(item.slot.path)}" data-edit-source="${escapeHtml(item.source.id)}">
+      <span class="edit-pick-title">${escapeHtml(item.group.title)} · ${escapeHtml(item.slot.kind || "")}</span>
+      <span class="edit-pick-path">${escapeHtml(item.slot.path)}</span>
+      <span class="edit-pick-source">${escapeHtml(displaySourceLabel(item.source))} · ${escapeHtml(item.source.original_rel || "")}</span>
+    </button>`;
+  }).join("");
+  list.querySelectorAll(".edit-pick-row").forEach((button) => {
+    button.addEventListener("click", () => {
+      const item = items.find((entry) => entry.slot.path === button.dataset.editPath && entry.source.id === button.dataset.editSource);
+      if (!item) return;
+      editSession.previewItem = item;
+      list.querySelectorAll(".edit-pick-row").forEach((row) => row.classList.toggle("active", row === button));
+      renderEditPreview(role);
+    });
+  });
+}
+
+function renderEditPreview(role) {
+  const pane = $("anm2EditPreview");
+  if (!pane) return;
+  const item = editSession.previewItem;
+  if (!item) {
+    pane.innerHTML = `<div class="hash">${escapeHtml(t("anm2edit.previewHint"))}</div>`;
+    return;
+  }
+  pane.innerHTML = `
+    <div class="edit-preview-card">
+      <div class="edit-preview-head">
+        <div class="edit-target-name">${escapeHtml(displaySourceLabel(item.source))}</div>
+        <div class="hash">${escapeHtml(item.slot.path)}</div>
+        <div class="hash">${escapeHtml(item.source.original_rel || item.source.file || "")}</div>
+      </div>
+      <div class="edit-preview-media">${sourceMediaMarkup(item.source)}</div>
+      <div class="edit-actions">
+        <button type="button" class="primary" data-edit-pick-confirm="1">${escapeHtml(role === "target" ? t("anm2edit.confirmTarget") : role === "texture" ? t("anm2edit.confirmTexture") : t("anm2edit.confirmSource"))}</button>
+      </div>
+    </div>
+  `;
+  setupAnm2Previews(pane);
+  pane.querySelector("[data-edit-pick-confirm]").addEventListener("click", () => {
+    if (role === "target") selectEditTarget(item);
+    else if (role === "texture") selectEditTexture(item);
+    else selectEditSource(item);
+  });
+}
+
+function selectEditTarget(item) {
+  editSession.target = item;
+  editSession.mode = "remove";
+  editSession.source = null;
+  editSession.selected = new Set();
+  editSession.warning = null;
+  editSession.step = "actions";
+  renderAnm2Edit();
+}
+
+function selectEditSource(item) {
+  editSession.source = item;
+  editSession.selected = new Set();
+  editSession.step = editSession.kind === "animations" ? "animations" : "layers";
+  prepareEditLayers();
+}
+
+async function ensureEditDescriptions() {
+  const targetFile = editSession.target.source.file;
+  if (!editSession.target.desc) {
+    editSession.target.desc = await api(`/api/anm2?path=${encodeURIComponent(targetFile)}`);
+  }
+  if (editSession.mode === "add" && editSession.source && !editSession.source.desc) {
+    editSession.source.desc = await api(`/api/anm2?path=${encodeURIComponent(editSession.source.source.file)}`);
+  }
+}
+
+async function prepareEditLayers() {
+  editSession.loading = true;
+  renderAnm2Edit();
+  try {
+    await ensureEditDescriptions();
+  } catch (error) {
+    toast(error.message, true);
+    editSession.step = editSession.mode === "add" ? "source" : "actions";
+  } finally {
+    editSession.loading = false;
+    if (editSession) renderAnm2Edit();
+  }
+}
+
+function renderEditActions() {
+  const target = editSession.target;
+  const edit = state.anm2Edits[target.slot.path];
+  if (!target.desc) {
+    $("anm2EditBody").innerHTML = `<div class="hash">${escapeHtml(t("anm2edit.loading"))}</div>`;
+    ensureEditDescriptions().then(() => {
+      if (editSession) renderAnm2Edit();
+    }).catch((error) => toast(error.message, true));
+    return;
+  }
+  const pending = edit ? edit.operations.map((operation) => {
+    if (operation.op === "set_sheet") {
+      return t("anm2edit.pendingSheet", {
+        sheet: operation.sheet_id,
+        source: operation.source_label || operation.source_logical || "",
+      });
+    }
+    if (operation.op === "remove") {
+      return t("anm2edit.pendingRemove", { names: (operation.layers || []).map((layer) => layer.name || `#${layer.id}`).join(", ") });
+    }
+    if (operation.op === "add_animation") {
+      return t("anm2edit.pendingAddAnimation", {
+        names: (operation.animations || []).map((animation) => animation.name).join(", "),
+        source: operation.source_label || "",
+      });
+    }
+    if (operation.op === "remove_animation") {
+      return t("anm2edit.pendingRemoveAnimation", {
+        names: (operation.animations || []).map((animation) => animation.name).join(", "),
+      });
+    }
+    return t("anm2edit.pendingAdd", {
+      names: (operation.layers || []).map((layer) => layer.name || `#${layer.id}`).join(", "),
+      source: operation.source_label || "",
+    });
+  }).map((line) => `<div>${escapeHtml(line)}</div>`).join("") : "";
+  $("anm2EditBody").innerHTML = `
+    <div class="edit-step-title">${escapeHtml(t("anm2edit.targetChosen"))}</div>
+    <div class="edit-target-card">
+      <div class="edit-target-name">${escapeHtml(displaySourceLabel(target.source))}</div>
+      <div class="hash">${escapeHtml(target.slot.path)}</div>
+      <div class="hash">${escapeHtml(target.source.original_rel || target.source.file || "")}</div>
+    </div>
+    <div class="edit-sheet-list">
+      <div class="edit-pending-title">${escapeHtml(t("anm2edit.sheetRefTitle"))}</div>
+      ${(target.desc.spritesheets || []).map((sheet) => `<div class="edit-sheet-row">
+        <b>#${escapeHtml(sheet.id)}</b>
+        <span>${escapeHtml(sheet.logical || sheet.path)}</span>
+        <span class="hash">${sheet.exists ? `${sheet.width || "?"}×${sheet.height || "?"}` : escapeHtml(t("anm2edit.sheetMissing"))}</span>
+      </div>`).join("") || `<div class="hash">${escapeHtml(t("anm2edit.noSheets"))}</div>`}
+    </div>
+    ${edit ? `<div class="edit-pending"><div class="edit-pending-title">${escapeHtml(t("anm2edit.pending"))}</div>${pending}</div>` : ""}
+    <div class="edit-actions">
+      <button type="button" data-edit-action="add-layers">${escapeHtml(t("anm2edit.addLayer"))}</button>
+      <button type="button" data-edit-action="remove-layers">${escapeHtml(t("anm2edit.removeLayer"))}</button>
+      <button type="button" data-edit-action="add-animations">${escapeHtml(t("anm2edit.addAnimation"))}</button>
+      <button type="button" data-edit-action="remove-animations">${escapeHtml(t("anm2edit.removeAnimation"))}</button>
+      <button type="button" data-edit-action="sheets">${escapeHtml(t("anm2edit.changeSheet"))}</button>
+      <button type="button" data-edit-action="change">${escapeHtml(t("anm2edit.changeTarget"))}</button>
+      ${edit ? `<button type="button" class="danger" data-edit-action="clear">${escapeHtml(t("anm2edit.clearEdit"))}</button>` : ""}
+    </div>
+    <div class="edit-step-hint">${escapeHtml(t("anm2edit.pendingHint"))}</div>
+  `;
+  $("anm2EditBody").querySelectorAll("[data-edit-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const action = button.dataset.editAction;
+      if (action === "add-layers" || action === "add-animations") {
+        editSession.kind = action === "add-layers" ? "layers" : "animations";
+        editSession.mode = "add";
+        editSession.source = null;
+        editSession.selected = new Set();
+        editSession.query = "";
+        editSession.category = "";
+        editSession.previewItem = null;
+        editSession.pickerRole = "source";
+        editSession.step = "source";
+        renderAnm2Edit();
+      } else if (action === "remove-layers" || action === "remove-animations") {
+        editSession.kind = action === "remove-layers" ? "layers" : "animations";
+        editSession.mode = "remove";
+        editSession.source = target;
+        editSession.selected = new Set();
+        editSession.step = editSession.kind === "animations" ? "animations" : "layers";
+        prepareEditLayers();
+      } else if (action === "sheets") {
+        editSession.step = "sheets";
+        editSession.sheetId = null;
+        renderAnm2Edit();
+      } else if (action === "change") {
+        editSession.step = "target";
+        editSession.query = "";
+        editSession.category = "";
+        editSession.previewItem = null;
+        renderAnm2Edit();
+      } else if (action === "clear") {
+        delete state.anm2Edits[target.slot.path];
+        saveState();
+        refreshVisibleGroup();
+        renderAnm2Edit();
+      }
+    });
+  });
+}
+
+function renderEditLayers() {
+  if (editSession.loading) {
+    $("anm2EditBody").innerHTML = `<div class="hash">${escapeHtml(t("anm2edit.loading"))}</div>`;
+    return;
+  }
+  const source = editSession.mode === "add" ? editSession.source : editSession.target;
+  const desc = source?.desc;
+  if (!desc) {
+    $("anm2EditBody").innerHTML = `<div class="hash">${escapeHtml(t("anm2edit.loading"))}</div>`;
+    return;
+  }
+  const targetAnims = new Set((editSession.target.desc?.animations || []).map((animation) => animation.name));
+  const layers = desc.layers || [];
+  const rows = layers.map((layer, index) => {
+    const summary = editLayerSummary(desc, layer.id);
+    const skipped = editSession.mode === "add" ? summary.animations.filter((name) => !targetAnims.has(name)) : [];
+    const checked = editSession.selected.has(layer.id) ? "checked" : "";
+    return `<label class="edit-layer-row">
+      <input type="checkbox" data-edit-layer="${escapeHtml(layer.id)}" ${checked}>
+      <span class="edit-swatch" style="--swatch:${regionLayerColor(index).solid}"></span>
+      <span class="edit-layer-name">${escapeHtml(layer.name || `#${layer.id}`)}</span>
+      <span class="edit-layer-meta">${escapeHtml(t("anm2edit.layerMeta", {
+        sheet: layer.spritesheet_id || "?",
+        regions: summary.regions,
+        animations: summary.animations.length,
+        box: summary.box,
+      }))}</span>
+      ${skipped.length ? `<span class="edit-skip">${escapeHtml(t("anm2edit.layerSkip", { names: skipped.join(", ") }))}</span>` : ""}
+    </label>`;
+  }).join("") || `<div class="hash">${escapeHtml(t("anm2edit.noLayers"))}</div>`;
+  const title = editSession.mode === "add"
+    ? t("anm2edit.addFrom", { source: displaySourceLabel(source.source) })
+    : t("anm2edit.removeFrom", { target: displaySourceLabel(editSession.target.source) });
+  $("anm2EditBody").innerHTML = `
+    <div class="edit-step-title">${escapeHtml(title)}</div>
+    <div class="edit-layer-list">${rows}</div>
+    <div class="edit-actions">
+      <button type="button" data-edit-back="1">${escapeHtml(t("anm2edit.back"))}</button>
+      <button type="button" class="primary" data-edit-confirm="1" ${editSession.selected.size ? "" : "disabled"}>${escapeHtml(editSession.mode === "add" ? t("anm2edit.confirmAddShort") : t("anm2edit.confirmRemoveShort"))}</button>
+    </div>
+    <div class="edit-step-hint">${escapeHtml(t("anm2edit.layerHint"))}</div>
+  `;
+  $("anm2EditBody").querySelectorAll("[data-edit-layer]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.checked) editSession.selected.add(input.dataset.editLayer);
+      else editSession.selected.delete(input.dataset.editLayer);
+      const confirm = $("anm2EditBody").querySelector("[data-edit-confirm]");
+      if (confirm) confirm.disabled = !editSession.selected.size;
+    });
+  });
+  $("anm2EditBody").querySelector("[data-edit-back]").addEventListener("click", () => {
+    editSession.step = editSession.mode === "add" ? "source" : "actions";
+    renderAnm2Edit();
+  });
+  $("anm2EditBody").querySelector("[data-edit-confirm]").addEventListener("click", confirmEditLayers);
+}
+
+function renderEditAnimations() {
+  if (editSession.loading) {
+    $("anm2EditBody").innerHTML = `<div class="hash">${escapeHtml(t("anm2edit.loading"))}</div>`;
+    return;
+  }
+  const source = editSession.mode === "add" ? editSession.source : editSession.target;
+  const desc = source?.desc;
+  if (!desc) {
+    $("anm2EditBody").innerHTML = `<div class="hash">${escapeHtml(t("anm2edit.loading"))}</div>`;
+    return;
+  }
+  const targetAnims = new Set((editSession.target.desc?.animations || []).map((animation) => animation.name));
+  const animations = desc.animations || [];
+  const rows = animations.map((animation) => {
+    const exists = editSession.mode === "add" && targetAnims.has(animation.name);
+    const checked = editSession.selected.has(animation.name) ? "checked" : "";
+    return `<label class="edit-layer-row ${exists ? "disabled" : ""}">
+      <input type="checkbox" data-edit-animation="${escapeHtml(animation.name)}" ${checked} ${exists ? "disabled" : ""}>
+      <span class="edit-swatch" style="--swatch:#38bdf8"></span>
+      <span class="edit-layer-name">${escapeHtml(animation.name)}</span>
+      <span class="edit-layer-meta">${escapeHtml(t("anm2edit.animationMeta", {
+        frames: animation.frame_num,
+        layers: (animation.tracks || []).length,
+      }))}</span>
+      ${exists ? `<span class="edit-skip">${escapeHtml(t("anm2edit.animationExists"))}</span>` : ""}
+    </label>`;
+  }).join("") || `<div class="hash">${escapeHtml(t("anm2edit.noAnimations"))}</div>`;
+  const title = editSession.mode === "add"
+    ? t("anm2edit.addAnimationFrom", { source: displaySourceLabel(source.source) })
+    : t("anm2edit.removeAnimationFrom", { target: displaySourceLabel(editSession.target.source) });
+  $("anm2EditBody").innerHTML = `
+    <div class="edit-step-title">${escapeHtml(title)}</div>
+    <div class="edit-layer-list">${rows}</div>
+    <div class="edit-actions">
+      <button type="button" data-edit-back="1">${escapeHtml(t("anm2edit.back"))}</button>
+      <button type="button" class="primary" data-edit-confirm="1" ${editSession.selected.size ? "" : "disabled"}>${escapeHtml(editSession.mode === "add" ? t("anm2edit.confirmAddAnimation") : t("anm2edit.confirmRemoveAnimation"))}</button>
+    </div>
+    <div class="edit-step-hint">${escapeHtml(t("anm2edit.animationHint"))}</div>
+  `;
+  $("anm2EditBody").querySelectorAll("[data-edit-animation]").forEach((input) => {
+    input.addEventListener("change", () => {
+      if (input.checked) editSession.selected.add(input.dataset.editAnimation);
+      else editSession.selected.delete(input.dataset.editAnimation);
+      const confirm = $("anm2EditBody").querySelector("[data-edit-confirm]");
+      if (confirm) confirm.disabled = !editSession.selected.size;
+    });
+  });
+  $("anm2EditBody").querySelector("[data-edit-back]").addEventListener("click", () => {
+    editSession.step = editSession.mode === "add" ? "source" : "actions";
+    renderAnm2Edit();
+  });
+  $("anm2EditBody").querySelector("[data-edit-confirm]").addEventListener("click", confirmEditAnimations);
+}
+
+function confirmEditAnimations() {
+  const source = editSession.mode === "add" ? editSession.source : editSession.target;
+  const desc = source?.desc;
+  const selected = (desc?.animations || []).filter((animation) => editSession.selected.has(animation.name));
+  if (!selected.length) {
+    toast(t("anm2edit.needAnimations"), true);
+    return;
+  }
+  const names = selected.map((animation) => animation.name).join(", ");
+  if (editSession.mode === "remove") {
+    if (!confirm(t("anm2edit.confirmRemoveAnimations", { count: selected.length, names }))) return;
+    commitEditOperation({ op: "remove_animation", animations: selected.map((animation) => ({ name: animation.name })) });
+    return;
+  }
+  const targetAnims = new Set((editSession.target.desc?.animations || []).map((animation) => animation.name));
+  const missingLayers = new Set();
+  const targetLayers = new Set((editSession.target.desc?.layers || []).map((layer) => layer.name));
+  const sourceLayers = Object.fromEntries((editSession.source.desc?.layers || []).map((layer) => [layer.id, layer]));
+  for (const animation of selected) {
+    if (targetAnims.has(animation.name)) continue;
+    for (const track of animation.tracks || []) {
+      const layer = sourceLayers[track.layer_id];
+      if (!layer || !targetLayers.has(layer.name)) missingLayers.add(layer?.name || track.layer_id);
+    }
+  }
+  const operation = {
+    op: "add_animation",
+    source_file: editSession.source.source.file,
+    source_id: editSession.source.source.id,
+    source_label: displaySourceLabel(editSession.source.source),
+    animations: selected.filter((animation) => !targetAnims.has(animation.name)).map((animation) => ({ name: animation.name })),
+    force: false,
+  };
+  if (!operation.animations.length) {
+    toast(t("anm2edit.animationExists"), true);
+    return;
+  }
+  if (missingLayers.size) {
+    editSession.warning = { kind: "animation", operation, skipped: [...missingLayers] };
+    editSession.step = "warning";
+    renderAnm2Edit();
+    return;
+  }
+  if (!confirm(t("anm2edit.confirmAddAnimations", { count: operation.animations.length, names, source: operation.source_label }))) return;
+  commitEditOperation(operation);
+}
+
+function renderEditSheets() {
+  const target = editSession.target;
+  const sheets = target.desc?.spritesheets || [];
+  const rows = sheets.map((sheet) => `<label class="edit-layer-row">
+    <span class="edit-layer-name">#${escapeHtml(sheet.id)}</span>
+    <span class="edit-layer-meta">${escapeHtml(sheet.logical || sheet.path)} · ${sheet.exists ? `${sheet.width || "?"}×${sheet.height || "?"}` : escapeHtml(t("anm2edit.sheetMissing"))}</span>
+    <button type="button" data-edit-sheet="${escapeHtml(sheet.id)}">${escapeHtml(t("anm2edit.chooseTexture"))}</button>
+  </label>`).join("") || `<div class="hash">${escapeHtml(t("anm2edit.noSheets"))}</div>`;
+  $("anm2EditBody").innerHTML = `
+    <div class="edit-step-title">${escapeHtml(t("anm2edit.sheetRefTitle"))}</div>
+    <div class="edit-step-hint">${escapeHtml(t("anm2edit.sheetRefHint"))}</div>
+    <div class="edit-layer-list">${rows}</div>
+    <div class="edit-actions">
+      <button type="button" data-edit-back="1">${escapeHtml(t("anm2edit.back"))}</button>
+    </div>
+  `;
+  $("anm2EditBody").querySelector("[data-edit-back]").addEventListener("click", () => {
+    editSession.step = "actions";
+    renderAnm2Edit();
+  });
+  $("anm2EditBody").querySelectorAll("[data-edit-sheet]").forEach((button) => {
+    button.addEventListener("click", () => {
+      editSession.sheetId = button.dataset.editSheet;
+      editSession.pickerRole = "texture";
+      editSession.query = "";
+      editSession.category = "";
+      editSession.previewItem = null;
+      editSession.step = "source";
+      renderAnm2Edit();
+    });
+  });
+}
+
+function selectEditTexture(item) {
+  const operation = {
+    op: "set_sheet",
+    sheet_id: editSession.sheetId,
+    source_file: item.source.file,
+    source_logical: item.slot.path,
+    source_id: item.source.id,
+    source_label: displaySourceLabel(item.source),
+  };
+  if (!confirm(t("anm2edit.confirmSheet", { sheet: editSession.sheetId, path: item.slot.path }))) return;
+  commitEditOperation(operation);
+}
+
+function editSelectedLayers() {
+  const source = editSession.mode === "add" ? editSession.source : editSession.target;
+  const desc = source?.desc;
+  return (desc?.layers || []).filter((layer) => editSession.selected.has(layer.id));
+}
+
+function confirmEditLayers() {
+  const selected = editSelectedLayers();
+  if (!selected.length) {
+    toast(t("anm2edit.needLayers"), true);
+    return;
+  }
+  const names = selected.map((layer) => layer.name || `#${layer.id}`).join(", ");
+  if (editSession.mode === "remove") {
+    if (!confirm(t("anm2edit.confirmRemove", { count: selected.length, names }))) return;
+    commitEditOperation({
+      op: "remove",
+      layers: selected.map((layer) => ({ id: layer.id, name: layer.name || "" })),
+    });
+    return;
+  }
+  const targetAnims = new Set((editSession.target.desc?.animations || []).map((animation) => animation.name));
+  const skipped = new Set();
+  for (const layer of selected) {
+    for (const animation of editLayerSummary(editSession.source.desc, layer.id).animations) {
+      if (!targetAnims.has(animation)) skipped.add(animation);
+    }
+  }
+  const operation = {
+    op: "add",
+    source_file: editSession.source.source.file,
+    source_id: editSession.source.source.id,
+    source_label: displaySourceLabel(editSession.source.source),
+    layers: selected.map((layer) => ({ id: layer.id, name: layer.name || "" })),
+    force: false,
+  };
+  if (skipped.size) {
+    editSession.warning = { operation, skipped: [...skipped] };
+    editSession.step = "warning";
+    renderAnm2Edit();
+    return;
+  }
+  if (!confirm(t("anm2edit.confirmAdd", { count: selected.length, names, source: operation.source_label }))) return;
+  commitEditOperation(operation);
+}
+
+function renderEditWarning() {
+  const warning = editSession.warning;
+  if (!warning) {
+    editSession.step = editSession.kind === "animations" ? "animations" : "layers";
+    renderAnm2Edit();
+    return;
+  }
+  const isAnimation = warning.kind === "animation";
+  const skipped = warning.skipped.join(", ");
+  const titleKey = isAnimation ? "anm2edit.animationWarningTitle" : "anm2edit.warningTitle";
+  const bodyKey = isAnimation ? "anm2edit.animationWarningBody" : "anm2edit.warningBody";
+  const skipKey = isAnimation ? "anm2edit.animationWarningSkip" : "anm2edit.warningSkip";
+  $("anm2EditBody").innerHTML = `
+    <div class="edit-warning-box">
+      <h4>${escapeHtml(t(titleKey))}</h4>
+      <p>${escapeHtml(t(bodyKey, { animations: skipped, layers: skipped }))}</p>
+      <p>${escapeHtml(t(skipKey, { animations: skipped, layers: skipped }))}</p>
+      <div class="edit-actions">
+        <button type="button" data-edit-warning="cancel">${escapeHtml(t("anm2edit.cancel"))}</button>
+        <button type="button" class="danger" data-edit-warning="force">${escapeHtml(t("anm2edit.forceAdd"))}</button>
+      </div>
+    </div>
+  `;
+  $("anm2EditBody").querySelector('[data-edit-warning="cancel"]').addEventListener("click", () => {
+    editSession.warning = null;
+    editSession.step = isAnimation ? "animations" : "layers";
+    renderAnm2Edit();
+  });
+  $("anm2EditBody").querySelector('[data-edit-warning="force"]').addEventListener("click", () => {
+    const operation = { ...warning.operation, force: true };
+    if (!confirm(t(isAnimation ? "anm2edit.confirmForceAnimations" : "anm2edit.confirmForce", { animations: skipped, layers: skipped }))) return;
+    commitEditOperation(operation);
+  });
+}
+
+function commitEditOperation(operation) {
+  const path = editSession.target.slot.path;
+  const edit = state.anm2Edits[path] || { target_source_id: editSession.target.source.id, operations: [] };
+  edit.target_source_id = editSession.target.source.id;
+  edit.operations.push(operation);
+  state.anm2Edits[path] = edit;
+  state.selections[path] = editSession.target.source.id;
+  delete state.mixes[path];
+  saveState();
+  refreshVisibleGroup();
+  editSession.step = "actions";
+  editSession.warning = null;
+  editSession.selected = new Set();
+  renderAnm2Edit();
+  toast(t("anm2edit.saved"));
+}
+
 function setupAnm2Previews(container) {
   container.querySelectorAll(".anm2-preview").forEach((element) => {
     element.querySelectorAll("[data-preview-mode]").forEach((button) => {
@@ -631,7 +1502,13 @@ function setupAnm2Previews(container) {
         element.querySelectorAll("[data-preview-mode]").forEach((item) => item.classList.toggle("active", item === button));
         element.querySelector(".anm2-sheets").classList.toggle("hidden", element.dataset.mode !== "sheets");
         element.querySelector(".anm2-stage").classList.toggle("hidden", element.dataset.mode !== "animation");
+        element.querySelector(".anm2-regions").classList.toggle("hidden", element.dataset.mode !== "regions");
+        const speed = element.querySelector("[data-preview-speed]");
+        if (speed) speed.classList.toggle("hidden", element.dataset.mode !== "animation");
+        const step = element.querySelector("[data-preview-step]");
+        if (step) step.classList.toggle("hidden", element.dataset.mode !== "animation");
         if (element.dataset.mode === "animation" && !element.dataset.loaded) renderAnm2Preview(element);
+        if (element.dataset.mode === "regions" && !element.dataset.regionsLoaded) renderAnm2Regions(element);
       });
     });
     const animationSelect = element.querySelector("[data-animation-select]");
@@ -646,6 +1523,7 @@ function setupAnm2Previews(container) {
     if (speedButton) {
       element.dataset.speed = element.dataset.speed || "0.5";
       speedButton.textContent = `${element.dataset.speed}×`;
+      speedButton.classList.toggle("hidden", element.dataset.mode !== "animation");
       speedButton.addEventListener("click", (event) => {
         event.preventDefault();
         const speeds = ["0.25", "0.5", "1"];
@@ -655,6 +1533,29 @@ function setupAnm2Previews(container) {
         if (element.dataset.loaded) {
           delete element.dataset.loaded;
           renderAnm2Preview(element, element._mixedDesc || null);
+        }
+      });
+    }
+    const stepButton = element.querySelector("[data-preview-step]");
+    if (stepButton) {
+      stepButton.classList.toggle("hidden", element.dataset.mode !== "animation");
+      stepButton.classList.toggle("active", element.dataset.stepMode !== "0");
+      stepButton.addEventListener("click", (event) => {
+        event.preventDefault();
+        element.dataset.stepMode = element.dataset.stepMode === "0" ? "1" : "0";
+        stepButton.classList.toggle("active", element.dataset.stepMode !== "0");
+        if (element.dataset.loaded) {
+          delete element.dataset.loaded;
+          renderAnm2Preview(element, element._mixedDesc || null);
+        }
+      });
+    }
+    const regionsBox = element.querySelector(".anm2-regions");
+    if (regionsBox) {
+      regionsBox.addEventListener("click", (event) => {
+        if (event.target.closest(".region-rect, .annotated-sheet img, .region-legend-row")) {
+          event.preventDefault();
+          event.stopPropagation();
         }
       });
     }
@@ -912,15 +1813,19 @@ function slotMatchesCompatibilityFilter(slot, filter) {
 function renderSlotPreview(group, slot) {
   const conflictLabel = slot.conflict_type ? t(`conflict.${slot.conflict_type}`) : t("source.overrides");
   const canMix = slot.path.toLowerCase().endsWith(".anm2") && slot.sources.filter((source) => (source.spritesheets || []).length).length > 1;
+  const canEditAnm2 = slot.path.toLowerCase().endsWith(".anm2") && slot.sources.some((source) => !source.is_vanilla && !source.is_copy && !source.is_backup);
+  const editActive = state.anm2EditSlotPath === slot.path;
   const mixActive = state.mixSlotPath === slot.path;
   const selectedCompatibilityIssues = slotCompatibilityIssues(slot, true).filter((issue) => issue.severity !== "info");
   const candidateCompatibilityIssues = slotCompatibilityIssues(slot, false).filter((issue) => issue.severity !== "info");
   const infoIssueCount = slotCompatibilityIssues(slot, true).filter((issue) => issue.severity === "info").length;
   const cropIssueCount = slotCompatibilityIssues(slot, false).filter((issue) => issue.code === "crop_out_of_bounds").length;
   const relatedPaths = slot.related_paths || [];
+  const namingVariants = slot.naming_variants || [];
+  const namingReferences = slot.naming_references || [];
   return `
     <div class="slot-head">
-      <h3>${escapeHtml(slot.kind)} ${slot.same_content_only ? `<span class="badge same-content">${t("source.sameContentDup")}</span>` : `<span class="badge ${escapeHtml(slot.conflict_type || "")}">${escapeHtml(conflictLabel)}</span>`}${slot.has_copies ? `<span class="badge copy">${t("source.hasCopies")}</span>` : ""}${state.selections[slot.path] === "__mix_anm2__" ? `<span class="badge mix">${t("detail.mixed")}</span>` : ""}</h3>
+      <h3>${escapeHtml(slot.kind)} ${slot.same_content_only ? `<span class="badge same-content">${t("source.sameContentDup")}</span>` : `<span class="badge ${escapeHtml(slot.conflict_type || "")}">${escapeHtml(conflictLabel)}</span>`}${slot.has_copies ? `<span class="badge copy">${t("source.hasCopies")}</span>` : ""}${state.selections[slot.path] === "__mix_anm2__" ? `<span class="badge mix">${t("detail.mixed")}</span>` : ""}${state.anm2Edits[slot.path] ? `<span class="badge edit">${t("detail.pendingEdit")}</span>` : ""}${namingVariants.length ? `<span class="badge warning">${t("detail.namingVariantRisk")}</span>` : ""}</h3>
       <div class="slot-path">${escapeHtml(slot.path)}</div>
     </div>
     ${selectedCompatibilityIssues.length ? `<div class="compatibility-panel">
@@ -939,7 +1844,14 @@ function renderSlotPreview(group, slot) {
       <div class="compatibility-head">${t("compat.related")}</div>
       <div class="related-buttons">${relatedPaths.map((path) => `<button type="button" data-jump-slot="${escapeHtml(path)}">${escapeHtml(path)}</button>`).join("")}</div>
     </div>` : ""}
+    ${namingVariants.length ? `<div class="related-resources naming-variants">
+      <div class="compatibility-head">${t("detail.namingVariants")}</div>
+      <div class="related-buttons">${namingVariants.map((path) => `<button type="button" data-jump-slot="${escapeHtml(path)}">${escapeHtml(path)}</button>`).join("")}</div>
+      <div class="naming-variant-row"><b>${t("detail.anm2References")}</b><div class="hash">${namingReferences.length ? namingReferences.map((ref) => escapeHtml(`${ref.mod} · ${ref.anm2}`)).join("<br>") : escapeHtml(t("detail.noAnm2Reference"))}</div></div>
+      <div class="hash">${t("detail.namingVariantsHint")}</div>
+    </div>` : ""}
     ${canMix ? `<div class="mix-toggle"><button type="button" data-mix-action="start" class="${mixActive ? "active" : ""}">⚠ ${mixActive ? t("compat.mixModeActive") : t("compat.mixMode")}</button><span>${t("compat.mixModeHint")}</span></div>` : ""}
+    ${canEditAnm2 ? `<div class="mix-toggle edit-toggle"><button type="button" data-anm2-edit="start" class="${editActive ? "active" : ""}">⚠ ${editActive ? t("anm2edit.modeActive") : t("anm2edit.mode")}</button><span>${t("anm2edit.modeHint")}</span></div>` : ""}
     ${!mixActive && state.selections[slot.path] === "__mix_anm2__" ? renderMixResult(slot) : ""}
     ${mixActive ? renderMixPanel(slot) : `<div class="source-grid">${slot.sources.map((source) => sourceCard(slot, source)).join("")}</div>`}
     <div class="group-note">
@@ -1027,6 +1939,7 @@ function renderDetail(preserveScroll = false, centerActive = false, forceSlotPat
 function setGroupSources(group, mode) {
   for (const slot of group.slots) {
     delete state.mixes[slot.path];
+    delete state.anm2Edits[slot.path];
     if (mode === "vanilla") {
       if (slot.conflict_type === "backup_only") {
         delete state.selections[slot.path];
@@ -1051,6 +1964,8 @@ function clearAllSelections() {
   if (!confirm(t("toast.clearAllConfirm"))) return;
   state.selections = {};
   state.mixes = {};
+  state.anm2Edits = {};
+  closeAnm2Edit();
   saveState();
   refreshVisibleGroup();
   toast(t("toast.cleared"));
@@ -1063,6 +1978,7 @@ async function exportSelections() {
     selections: state.selections,
     notes: state.notes,
     mixes: state.mixes,
+    anm2_edits: state.anm2Edits,
   };
   try {
     const result = await api("/api/save_json", { method: "POST", body: JSON.stringify({ payload }) });
@@ -1078,6 +1994,7 @@ async function importSelections(file) {
     state.selections = data.selections || {};
     state.notes = data.notes || {};
     state.mixes = data.mixes || {};
+    state.anm2Edits = data.anm2_edits || {};
     saveState();
     refreshVisibleGroup();
     toast(t("toast.imported"));
@@ -1100,6 +2017,7 @@ async function clearAllRedundancies() {
       sync_base_to_dlc: $("syncBaseToDlc").checked,
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
+      include_backup_compare: $("includeBackupCompare").checked,
       clear_redundancies: false,
     }, t("ops.progressClearRedundant"));
     renderStats(result.stats);
@@ -1132,6 +2050,7 @@ async function mergeSameContentSources() {
       sync_base_to_dlc: $("syncBaseToDlc").checked,
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
+      include_backup_compare: $("includeBackupCompare").checked,
       clear_redundancies: false,
     }, t("ops.progressMerge"));
     renderStats(result.stats);
@@ -1195,13 +2114,21 @@ function operationScope() {
   const visiblePaths = new Set(
     filteredGroups(false).flatMap((group) => visibleSlots(group, false).map((slot) => slot.path))
   );
+  const editPaths = new Set(
+    Object.entries(state.anm2Edits)
+      .filter(([path, edit]) => state.selections[path] === edit.target_source_id)
+      .map(([path]) => path)
+  );
   const selections = Object.fromEntries(
-    Object.entries(state.selections).filter(([path]) => !onlyVisible || visiblePaths.has(path))
+    Object.entries(state.selections).filter(([path]) => !onlyVisible || visiblePaths.has(path) || editPaths.has(path))
   );
   const mixes = Object.fromEntries(
     Object.entries(state.mixes).filter(([path]) => selections[path] === "__mix_anm2__")
   );
-  return { selections, mixes, visiblePaths, count: Object.keys(selections).length, totalCount: Object.keys(state.selections).length };
+  const anm2Edits = Object.fromEntries(
+    Object.entries(state.anm2Edits).filter(([path, edit]) => selections[path] && selections[path] === edit.target_source_id)
+  );
+  return { selections, mixes, anm2Edits, visiblePaths, count: Object.keys(selections).length, totalCount: Object.keys(state.selections).length };
 }
 
 async function confirmOperation(action, detail) {
@@ -1214,7 +2141,7 @@ async function confirmOperation(action, detail) {
   try {
     audit = await api("/api/audit", {
       method: "POST",
-      body: JSON.stringify({ selections: scope.selections, mixes: scope.mixes }),
+      body: JSON.stringify({ selections: scope.selections, mixes: scope.mixes, anm2_edits: scope.anm2Edits }),
     });
   } catch (error) {
     toast(t("toast.auditFailed", { error: error.message }), true);
@@ -1228,7 +2155,7 @@ async function confirmOperation(action, detail) {
     return false;
   }
   const summary = selectionSummary(
-    $("typeFilter").value === "redundant_copies" ? "redundant" : "conflicts",
+    isRedundantOnly() ? "redundant" : "conflicts",
     $("applyVisibleOnly").checked ? scope.visiblePaths : null
   );
   const backupNote = action === "apply" && $("backupCompareDir").value.trim() ? t("confirm.backupNote") : "";
@@ -1308,6 +2235,15 @@ function pruneInvalidSelections() {
       changed += 1;
     }
   }
+
+  for (const [path, edit] of Object.entries(state.anm2Edits)) {
+    const slot = slotByPath.get(path);
+    const target = slot?.sources.find((source) => source.id === edit.target_source_id);
+    if (!target || target.is_vanilla || target.is_copy || target.is_backup) {
+      delete state.anm2Edits[path];
+      changed += 1;
+    }
+  }
   if (changed) saveState();
   return changed;
 }
@@ -1324,10 +2260,12 @@ async function exportMods() {
       output_dir: outputDir,
       selections: scope.selections,
       mixes: scope.mixes,
+      anm2_edits: scope.anm2Edits,
       sync_base_to_dlc: $("syncBaseToDlc").checked,
       clear_redundancies: $("clearRedundanciesOnApply").checked,
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
+      include_backup_compare: $("includeBackupCompare").checked,
     }, t("ops.progressExport"));
     toast(t("toast.exportDone", { path: result.output_dir, remaining: remainingText(result.stats), stale: staleSourceText(result.manifest) }));
   } catch (error) {
@@ -1348,15 +2286,18 @@ async function applyMods() {
     const result = await runOperation("/api/apply", {
       selections: scope.selections,
       mixes: scope.mixes,
+      anm2_edits: scope.anm2Edits,
       backup_dir: backupDir,
       sync_base_to_dlc: $("syncBaseToDlc").checked,
       clear_redundancies: $("clearRedundanciesOnApply").checked,
       include_vanilla_only: $("includeVanillaOnly").checked,
       include_backup_only: $("includeBackupOnly").checked,
+      include_backup_compare: $("includeBackupCompare").checked,
     }, t("ops.progressApply"));
     renderStats(result.stats);
     state.selections = {};
     state.mixes = {};
+    state.anm2Edits = {};
     saveState(false);
     await loadConflicts();
     const backupNote = result.manifest.backup_dir ? t("remaining.backupDir", { path: result.manifest.backup_dir }) : "";
@@ -1383,9 +2324,32 @@ UI_OPTION_IDS.filter((id) => id !== "backupEnabled").forEach((id) => {
 });
 $("searchBox").addEventListener("input", () => { state.detailOverridePath = null; refreshVisibleGroup(); });
 $("categoryFilter").addEventListener("change", () => { state.detailOverridePath = null; refreshVisibleGroup(); });
-$("typeFilter").addEventListener("change", () => { state.detailOverridePath = null; refreshVisibleGroup(); });
+document.querySelectorAll("[data-type-filter]").forEach((input) => {
+  input.addEventListener("change", () => { state.detailOverridePath = null; refreshVisibleGroup(); });
+});
+document.querySelectorAll("[data-type-preset]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const preset = button.dataset.typePreset;
+    if (preset === "pending") setSelectedTypes(REAL_CONFLICT_TYPES);
+    else if (preset === "all") setSelectedTypes(ALL_CONFLICT_TYPES);
+    else if (preset === "backup") setSelectedTypes(["backup_only", "backup_compare"]);
+    else if (preset === "redundant") setSelectedTypes(["redundant_copies"]);
+    else setSelectedTypes([]);
+    state.detailOverridePath = null;
+    refreshVisibleGroup();
+  });
+});
 $("compatibilityFilter").addEventListener("change", () => { state.detailOverridePath = null; refreshVisibleGroup(); });
-$("onlyUnselected").addEventListener("change", () => { state.detailOverridePath = null; refreshVisibleGroup(); });
+$("onlyUnselected").addEventListener("change", () => {
+  if ($("onlyUnselected").checked) $("onlySelected").checked = false;
+  state.detailOverridePath = null;
+  refreshVisibleGroup();
+});
+$("onlySelected").addEventListener("change", () => {
+  if ($("onlySelected").checked) $("onlyUnselected").checked = false;
+  state.detailOverridePath = null;
+  refreshVisibleGroup();
+});
 $("hideSameContent").addEventListener("change", () => { state.detailOverridePath = null; refreshVisibleGroup(); });
 $("closeImageModal").addEventListener("click", closeImageModal);
 $("zoomIn").addEventListener("click", () => zoomModal(1.25));
@@ -1469,6 +2433,17 @@ async function init() {
 $("languageSelect").addEventListener("change", async () => {
   await saveRuntimeConfig();
   location.reload();
+});
+$("statsBar").addEventListener("click", (event) => {
+  if (!event.target.closest("[data-real-conflicts]")) return;
+  $("searchBox").value = "";
+  $("categoryFilter").value = "";
+  $("compatibilityFilter").value = "";
+  $("onlyUnselected").checked = false;
+  $("onlySelected").checked = false;
+  setSelectedTypes(REAL_CONFLICT_TYPES);
+  state.detailOverridePath = null;
+  refreshVisibleGroup();
 });
 $("groupList").addEventListener("click", (event) => {
   const item = event.target.closest("[data-group]");
@@ -1571,6 +2546,12 @@ $("detailPanel").addEventListener("input", (event) => {
   }
 });
 $("detailPanel").addEventListener("click", (event) => {
+  const editButton = event.target.closest("[data-anm2-edit]");
+  if (editButton) {
+    const slotPath = state.detailOverridePath || state.activeSlotPath;
+    if (slotPath) openAnm2EditMode(slotPath);
+    return;
+  }
   const button = event.target.closest("[data-action]");
   if (!button) return;
   const group = state.groups.find((g) => g.group_key === state.activeGroup);
@@ -1595,6 +2576,7 @@ $("detailPanel").addEventListener("click", (event) => {
     group.slots.forEach((slot) => {
       delete state.selections[slot.path];
       delete state.mixes[slot.path];
+      delete state.anm2Edits[slot.path];
     });
     delete state.notes[group.group_key];
     saveState();
@@ -1612,4 +2594,11 @@ $("importFile").addEventListener("change", (event) => {
 });
 $("exportModsBtn").addEventListener("click", exportMods);
 $("applyModsBtn").addEventListener("click", applyMods);
+$("anm2EditClose").addEventListener("click", closeAnm2Edit);
+$("anm2EditModal").addEventListener("click", (event) => {
+  if (event.target === $("anm2EditModal")) closeAnm2Edit();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("anm2EditModal").classList.contains("hidden")) closeAnm2Edit();
+});
 init();

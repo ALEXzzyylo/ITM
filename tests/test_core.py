@@ -4,6 +4,7 @@ import os
 import shutil
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -632,6 +633,113 @@ class ScannerExportTests(unittest.TestCase):
         self.assertEqual(result.stats["conflict_paths"], 0)
         self.assertEqual(result.stats["backup_only_paths"], 1)
 
+    def test_costume_naming_variants_merge_with_anm2_references(self):
+        costumes = self.root / "vanilla" / "gfx/characters/costumes"
+        costumes.mkdir(parents=True, exist_ok=True)
+        vanilla_base = costumes / "costume_plain tea.png"
+        vanilla_base.write_bytes(b"vanilla-plain")
+        self.catalog.add(
+            AssetRecord(
+                path="gfx/characters/costumes/costume_plain tea.png",
+                category="Costume",
+                group_key="item:999",
+                display_name="Plain Tea",
+                abs_path=str(vanilla_base),
+                item_id="999",
+            )
+        )
+        self.catalog.commit()
+        rel = "resources/gfx/characters/costumes/costume_plain_tea.png"
+        self.write_mod_file("mod_a", rel, b"a")
+        self.write_mod_file("mod_b", rel, b"b")
+        anm2_rel = "resources/gfx/characters/082_test.anm2"
+        anm2_body = b'<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="costumes\\costume_plain_tea.png"/></Spritesheets></Content></AnimatedActor>'
+        self.write_mod_file("mod_a", anm2_rel, anm2_body)
+        self.write_mod_file("mod_b", anm2_rel, anm2_body)
+        backup = self.root / "backup"
+        backup_file = backup / "mod_a" / "resources/gfx/characters/costumes/costume_plain tea.png"
+        backup_file.parent.mkdir(parents=True)
+        backup_file.write_bytes(b"backup-space")
+
+        result = scan_mods(self.mods, self.catalog, backup_dir=backup)
+        space = "gfx/characters/costumes/costume_plain tea.png"
+        underscore = "gfx/characters/costumes/costume_plain_tea.png"
+        self.assertIn(space, result.slots_by_path)
+        self.assertIn(underscore, result.slots_by_path)
+        self.assertEqual(result.slots_by_path[space]["naming_variants"], [underscore])
+        self.assertEqual(result.slots_by_path[underscore]["naming_variants"], [space])
+        refs = result.slots_by_path[underscore]["naming_references"]
+        self.assertTrue(any(ref["anm2"] == "gfx/characters/082_test.anm2" for ref in refs))
+        self.assertEqual(result.slots_by_path[space]["naming_references"], [])
+
+    def test_backup_compare_slots_can_be_disabled(self):
+        rel = "resources/gfx/items/collectibles/collectibles_001_test.png"
+        self.write_mod_file("mod_a", rel, b"current")
+        backup = self.root / "backup"
+        backup_file = backup / "mod_a" / rel
+        backup_file.parent.mkdir(parents=True)
+        backup_file.write_bytes(b"backup")
+        first = scan_mods(self.mods, self.catalog, backup_dir=backup, include_backup_compare=True)
+        self.assertEqual(
+            first.slots_by_path["gfx/items/collectibles/collectibles_001_test.png"]["conflict_type"],
+            "backup_compare",
+        )
+        second = scan_mods(
+            self.mods,
+            self.catalog,
+            backup_dir=backup,
+            previous=first,
+            include_backup_compare=False,
+        )
+        self.assertNotIn("gfx/items/collectibles/collectibles_001_test.png", second.slots_by_path)
+
+    def test_backup_only_disable_survives_incremental_scan(self):
+        rel = "resources/gfx/items/collectibles/collectibles_001_test.png"
+        backup = self.root / "backup"
+        backup_file = backup / "mod_a" / rel
+        backup_file.parent.mkdir(parents=True)
+        backup_file.write_bytes(b"backup")
+        first = scan_mods(self.mods, self.catalog, backup_dir=backup, include_backup_only=True)
+        self.assertIn("gfx/items/collectibles/collectibles_001_test.png", first.slots_by_path)
+        second = scan_mods(
+            self.mods,
+            self.catalog,
+            backup_dir=backup,
+            previous=first,
+            include_backup_only=False,
+        )
+        self.assertNotIn("gfx/items/collectibles/collectibles_001_test.png", second.slots_by_path)
+
+    def test_vanilla_missing_animation_layer_is_not_an_error(self):
+        anm2_rel = "gfx/characters/test.anm2"
+        vanilla_anm2 = self.root / "vanilla" / anm2_rel
+        vanilla_anm2.parent.mkdir(parents=True, exist_ok=True)
+        vanilla_anm2.write_text(
+            """<AnimatedActor><Content>
+<Spritesheets><Spritesheet Id="0" Path="test.png"/></Spritesheets>
+<Layers><Layer Id="0" Name="body" SpritesheetId="0"/></Layers></Content>
+<Animations DefaultAnimation="Idle"><Animation Name="Idle" FrameNum="1">
+<LayerAnimations><LayerAnimation LayerId="6" Visible="true"/></LayerAnimations>
+</Animation></Animations></AnimatedActor>""",
+            encoding="utf-8",
+        )
+        (vanilla_anm2.parent / "test.png").write_bytes(b"png")
+        self.catalog.add(
+            AssetRecord(
+                path=anm2_rel,
+                category="Character",
+                group_key="character:test",
+                display_name="Test",
+                abs_path=str(vanilla_anm2),
+            )
+        )
+        self.catalog.commit()
+        self.write_mod_file("mod_a", "resources/" + anm2_rel, b"mod-anm2")
+        result = scan_mods(self.mods, self.catalog, include_vanilla_only=True)
+        slot = result.slots_by_path[anm2_rel]
+        vanilla = next(source for source in slot["sources"] if source["is_vanilla"])
+        self.assertFalse(any(issue["code"] == "missing_animation_layer" for issue in vanilla["dependency_issues"]))
+
     def test_backup_anm2_prefers_backup_dependencies(self):
         anm2_rel = "resources/gfx/effects/test.anm2"
         sheet_rel = "resources/gfx/shared/test.png"
@@ -817,6 +925,63 @@ class ScannerExportTests(unittest.TestCase):
         self.assertEqual(hashes, {hashlib.sha256(b"bbb").hexdigest()})
         self.assertGreaterEqual(second.stats["files_scanned"], 1)
 
+    def test_targeted_rescan_matches_full_scan_after_selection_apply(self):
+        rel = "resources/gfx/items/collectibles/collectibles_001_test.png"
+        self.write_mod_file("mod_a", rel, b"a")
+        self.write_mod_file("mod_b", rel, b"b")
+        other_rel = "resources/gfx/items/collectibles/collectibles_002_other.png"
+        self.write_mod_file("mod_c", other_rel, b"other")
+        self.write_mod_file("mod_d", other_rel, b"other2")
+        first = scan_mods(self.mods, self.catalog)
+        self.write_mod_file("mod_a", rel, b"chosen")
+        (self.mods / "mod_b" / rel).unlink()
+        targeted = scan_mods(
+            self.mods,
+            self.catalog,
+            previous=first,
+            changed_paths={str(self.mods / "mod_a" / rel), str(self.mods / "mod_b" / rel)},
+            affected_logicals={"gfx/items/collectibles/collectibles_001_test.png"},
+        )
+        full = scan_mods(self.mods, self.catalog)
+        self.assertEqual(
+            {slot["path"]: slot for slot in targeted.slots_by_path.values()},
+            {slot["path"]: slot for slot in full.slots_by_path.values()},
+        )
+        volatile = {"files_scanned", "files_reused", "incremental_hit"}
+        self.assertEqual(
+            {key: value for key, value in targeted.stats.items() if key not in volatile},
+            {key: value for key, value in full.stats.items() if key not in volatile},
+        )
+        other_path = "gfx/items/collectibles/collectibles_002_other.png"
+        self.assertIs(targeted.slots_by_path[other_path], first.slots_by_path[other_path])
+
+    def test_targeted_rescan_rebuilds_external_changes_outside_apply_manifest(self):
+        rel = "resources/gfx/items/collectibles/collectibles_001_test.png"
+        self.write_mod_file("mod_a", rel, b"a")
+        self.write_mod_file("mod_b", rel, b"b")
+        other_rel = "resources/gfx/items/collectibles/collectibles_002_other.png"
+        self.write_mod_file("mod_c", other_rel, b"other")
+        self.write_mod_file("mod_d", other_rel, b"other2")
+        first = scan_mods(self.mods, self.catalog)
+        self.write_mod_file("mod_a", rel, b"chosen")
+        self.write_mod_file("mod_c", other_rel, b"external-edit")
+        targeted = scan_mods(
+            self.mods,
+            self.catalog,
+            previous=first,
+            changed_paths={str(self.mods / "mod_a" / rel)},
+            affected_logicals={"gfx/items/collectibles/collectibles_001_test.png"},
+        )
+        full = scan_mods(self.mods, self.catalog)
+        self.assertEqual(
+            {slot["path"]: slot for slot in targeted.slots_by_path.values()},
+            {slot["path"]: slot for slot in full.slots_by_path.values()},
+        )
+        other = targeted.slots_by_path["gfx/items/collectibles/collectibles_002_other.png"]
+        source = next(source for source in other["sources"] if source["id"] == "mod:mod_c")
+        self.assertEqual(source["hash"], hashlib.sha256(b"external-edit").hexdigest())
+        self.assertIsNot(other, first.slots_by_path["gfx/items/collectibles/collectibles_002_other.png"])
+
     def test_force_scan_rehashes_all_files(self):
         rel = "resources/gfx/items/collectibles/collectibles_001_test.png"
         self.write_mod_file("mod_a", rel, b"a")
@@ -843,6 +1008,176 @@ class ScannerExportTests(unittest.TestCase):
         portrait = classify_asset("gfx/ui/boss/portrait_45.0_mom.png", maps)
         self.assertEqual(sprite[1], "boss:6:mom")
         self.assertEqual(portrait[1], "boss:6:mom")
+
+
+    def _write_edit_anm2s(self, target_with_tag=False):
+        target = """<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="target.png"/></Spritesheets><Layers><Layer Name="Base" Id="0" SpritesheetId="0"/>%s</Layers></Content><Animations><Animation Name="Idle"><LayerAnimations><LayerAnimation LayerId="0"><Frame XCrop="0" YCrop="0" Width="10" Height="10"/></LayerAnimation>%s</LayerAnimations></Animation></Animations></AnimatedActor>""" % (
+            '<Layer Name="Tag" Id="4" SpritesheetId="0"/>' if target_with_tag else "",
+            '<LayerAnimation LayerId="4"><Frame XCrop="20" YCrop="0" Width="10" Height="10"/></LayerAnimation>' if target_with_tag else "",
+        )
+        source = """<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="source.png"/></Spritesheets><Layers><Layer Name="Base" Id="0" SpritesheetId="0"/><Layer Name="Tag" Id="4" SpritesheetId="0"/></Layers></Content><Animations><Animation Name="Idle"><LayerAnimations><LayerAnimation LayerId="0"><Frame XCrop="0" YCrop="0" Width="10" Height="10"/></LayerAnimation><LayerAnimation LayerId="4"><Frame XCrop="20" YCrop="0" Width="10" Height="10"/></LayerAnimation></LayerAnimations></Animation></Animations></AnimatedActor>"""
+        rel = "resources/gfx/006.005_devil.anm2"
+        self.write_mod_file("mod_a", rel, target.encode())
+        self.write_mod_file("mod_b", rel, target.encode())
+        self.write_mod_file("mod_a", "resources/gfx/target.png", b"png")
+        self.write_mod_file("mod_b", "resources/gfx/target.png", b"png")
+        source_rel = "resources/gfx/006.004_beggar.anm2"
+        self.write_mod_file("mod_a", source_rel, source.encode())
+        self.write_mod_file("mod_a", "resources/gfx/source.png", b"png")
+        result = scan_mods(self.mods, self.catalog)
+        slot = result.slots_by_path["gfx/006.005_devil.anm2"]
+        source_info = next(item for item in slot["sources"] if item["id"] == "mod:mod_a")
+        return result, slot, source_info, self.mods / "mod_a" / source_rel
+
+    def test_export_applies_added_anm2_layer(self):
+        result, slot, source_info, source_file = self._write_edit_anm2s()
+        edits = {
+            "gfx/006.005_devil.anm2": {
+                "target_source_id": source_info["id"],
+                "operations": [{
+                    "op": "add",
+                    "source_file": str(source_file),
+                    "layers": [{"id": "4", "name": "Tag"}],
+                }],
+            }
+        }
+        report = audit_selections(result, {"gfx/006.005_devil.anm2": source_info["id"]}, {}, edits)
+        self.assertTrue(report["ok"], report)
+        output = self.root / "out"
+        export_cleaned_mods(self.mods, output, result, {"gfx/006.005_devil.anm2": source_info["id"]}, anm2_edits=edits)
+        root = ET.parse(output / "mod_a" / "resources/gfx/006.005_devil.anm2").getroot()
+        layers = {layer.get("Name"): layer.get("Id") for layer in root.findall("./Content/Layers/Layer")}
+        tracks = {track.get("LayerId") for track in root.findall("./Animations/Animation/LayerAnimations/LayerAnimation")}
+        self.assertIn("Tag", layers)
+        self.assertIn(layers["Tag"], tracks)
+        self.assertFalse((output / "mod_b" / "resources/gfx/006.005_devil.anm2").exists())
+
+    def _write_animation_anm2s(self, target_has_extra=False):
+        target_anims = '<Animation Name="Extra"><LayerAnimations><LayerAnimation LayerId="0"><Frame XCrop="20" YCrop="0" Width="10" Height="10"/></LayerAnimation></LayerAnimations></Animation>' if target_has_extra else ""
+        target = f"""<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="target.png"/></Spritesheets><Layers><Layer Name="Base" Id="0" SpritesheetId="0"/></Layers></Content><Animations><Animation Name="Idle"><LayerAnimations><LayerAnimation LayerId="0"><Frame XCrop="0" YCrop="0" Width="10" Height="10"/></LayerAnimation></LayerAnimations></Animation>{target_anims}</Animations></AnimatedActor>"""
+        source = """<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="source.png"/></Spritesheets><Layers><Layer Name="Base" Id="0" SpritesheetId="0"/></Layers></Content><Animations><Animation Name="Idle"><LayerAnimations><LayerAnimation LayerId="0"><Frame XCrop="0" YCrop="0" Width="10" Height="10"/></LayerAnimation></LayerAnimations></Animation><Animation Name="Extra" FrameNum="12"><LayerAnimations><LayerAnimation LayerId="0"><Frame XCrop="20" YCrop="0" Width="10" Height="10"/></LayerAnimation></LayerAnimations></Animation></Animations></AnimatedActor>"""
+        rel = "resources/gfx/006.005_devil.anm2"
+        self.write_mod_file("mod_a", rel, target.encode())
+        self.write_mod_file("mod_b", rel, target.encode())
+        self.write_mod_file("mod_a", "resources/gfx/target.png", b"png")
+        self.write_mod_file("mod_b", "resources/gfx/target.png", b"png")
+        source_rel = "resources/gfx/006.006_extra.anm2"
+        self.write_mod_file("mod_a", source_rel, source.encode())
+        self.write_mod_file("mod_a", "resources/gfx/source.png", b"png")
+        result = scan_mods(self.mods, self.catalog)
+        slot = result.slots_by_path["gfx/006.005_devil.anm2"]
+        source_info = next(item for item in slot["sources"] if item["id"] == "mod:mod_a")
+        return result, source_info, self.mods / "mod_a" / source_rel
+
+    def test_export_applies_added_animation(self):
+        result, source_info, source_file = self._write_animation_anm2s()
+        edits = {
+            "gfx/006.005_devil.anm2": {
+                "target_source_id": source_info["id"],
+                "operations": [{
+                    "op": "add_animation",
+                    "source_file": str(source_file),
+                    "animations": [{"name": "Extra"}],
+                }],
+            }
+        }
+        report = audit_selections(result, {"gfx/006.005_devil.anm2": source_info["id"]}, {}, edits)
+        self.assertTrue(report["ok"], report)
+        output = self.root / "out_anim"
+        export_cleaned_mods(self.mods, output, result, {"gfx/006.005_devil.anm2": source_info["id"]}, anm2_edits=edits)
+        root = ET.parse(output / "mod_a" / "resources/gfx/006.005_devil.anm2").getroot()
+        animations = {animation.get("Name") for animation in root.findall("./Animations/Animation")}
+        self.assertIn("Extra", animations)
+        self.assertIn("Idle", animations)
+
+    def test_export_applies_removed_animation(self):
+        result, source_info, _ = self._write_animation_anm2s(target_has_extra=True)
+        edits = {
+            "gfx/006.005_devil.anm2": {
+                "target_source_id": source_info["id"],
+                "operations": [{"op": "remove_animation", "animations": [{"name": "Extra"}]}],
+            }
+        }
+        report = audit_selections(result, {"gfx/006.005_devil.anm2": source_info["id"]}, {}, edits)
+        self.assertTrue(report["ok"], report)
+        output = self.root / "out_anim_remove"
+        export_cleaned_mods(self.mods, output, result, {"gfx/006.005_devil.anm2": source_info["id"]}, anm2_edits=edits)
+        root = ET.parse(output / "mod_a" / "resources/gfx/006.005_devil.anm2").getroot()
+        animations = {animation.get("Name") for animation in root.findall("./Animations/Animation")}
+        self.assertNotIn("Extra", animations)
+        self.assertIn("Idle", animations)
+
+    def test_anm2_sheet_path_with_parent_segments_resolves(self):
+        from itm.scanner import anm2_spritesheet_details
+
+        anm2_rel = "resources-dlc3/gfx/006.018_test.anm2"
+        self.write_mod_file(
+            "mod_a",
+            anm2_rel,
+            b'<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="..\\\\..\\\\resources-dlc3\\\\gfx\\\\items\\\\slots\\\\x.png"/></Spritesheets></Content></AnimatedActor>',
+        )
+        self.write_mod_file("mod_a", "resources-dlc3/gfx/items/slots/x.png", b"png")
+        details = anm2_spritesheet_details(self.mods / "mod_a" / anm2_rel)
+        self.assertTrue(details[0]["exists"])
+        self.assertEqual(details[0]["logical"], "items/slots/x.png")
+
+    def test_export_copies_and_repoints_spritesheet(self):
+        result, source_info, _ = self._write_animation_anm2s()
+        texture_rel = "resources/gfx/items/slots/new_texture.png"
+        self.write_mod_file("mod_b", texture_rel, b"new-texture")
+        texture_file = self.mods / "mod_b" / texture_rel
+        edits = {
+            "gfx/006.005_devil.anm2": {
+                "target_source_id": source_info["id"],
+                "operations": [{
+                    "op": "set_sheet",
+                    "sheet_id": "0",
+                    "source_file": str(texture_file),
+                    "source_logical": "gfx/items/slots/new_texture.png",
+                }],
+            }
+        }
+        report = audit_selections(result, {"gfx/006.005_devil.anm2": source_info["id"]}, {}, edits)
+        self.assertTrue(report["ok"], report)
+        output = self.root / "out_sheet"
+        export_cleaned_mods(self.mods, output, result, {"gfx/006.005_devil.anm2": source_info["id"]}, anm2_edits=edits)
+        root = ET.parse(output / "mod_a" / "resources/gfx/006.005_devil.anm2").getroot()
+        sheet = root.find("./Content/Spritesheets/Spritesheet")
+        self.assertEqual(sheet.get("Path"), "items\\slots\\new_texture.png")
+        copied = output / "mod_a" / "resources/gfx/items/slots/new_texture.png"
+        self.assertEqual(copied.read_bytes(), b"new-texture")
+
+    def test_layer_edit_reports_missing_target_animation(self):
+        from itm.anm2_edit import analyze_anm2_edit
+
+        target = self.root / "target.anm2"
+        source = self.root / "source.anm2"
+        target.write_text("""<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="target.png"/></Spritesheets><Layers><Layer Name="Base" Id="0" SpritesheetId="0"/></Layers></Content><Animations><Animation Name="Idle"><LayerAnimations><LayerAnimation LayerId="0"/></LayerAnimations></Animation></Animations></AnimatedActor>""", encoding="utf-8")
+        source.write_text("""<AnimatedActor><Content><Spritesheets><Spritesheet Id="0" Path="source.png"/></Spritesheets><Layers><Layer Name="Base" Id="0" SpritesheetId="0"/><Layer Name="Tag" Id="4" SpritesheetId="0"/></Layers></Content><Animations><Animation Name="Idle"><LayerAnimations><LayerAnimation LayerId="4"><Frame XCrop="0" YCrop="0" Width="10" Height="10"/></LayerAnimation></LayerAnimations></Animation><Animation Name="Extra"><LayerAnimations><LayerAnimation LayerId="4"><Frame XCrop="10" YCrop="0" Width="10" Height="10"/></LayerAnimation></LayerAnimations></Animation></Animations></AnimatedActor>""", encoding="utf-8")
+        analysis = analyze_anm2_edit(target, {
+            "operations": [{"op": "add", "source_file": str(source), "layers": [{"id": "4", "name": "Tag"}]}]
+        })
+        self.assertTrue(analysis["ok"])
+        self.assertTrue(any(issue["code"] == "edit_animation_missing" for issue in analysis["warnings"]))
+        self.assertEqual(analysis["additions"][0]["skipped_animations"], ["Extra"])
+
+    def test_export_applies_removed_anm2_layer(self):
+        result, slot, source_info, _ = self._write_edit_anm2s(target_with_tag=True)
+        edits = {
+            "gfx/006.005_devil.anm2": {
+                "target_source_id": source_info["id"],
+                "operations": [{"op": "remove", "layers": [{"id": "4", "name": "Tag"}]}],
+            }
+        }
+        report = audit_selections(result, {"gfx/006.005_devil.anm2": source_info["id"]}, {}, edits)
+        self.assertTrue(report["ok"], report)
+        output = self.root / "out_remove"
+        export_cleaned_mods(self.mods, output, result, {"gfx/006.005_devil.anm2": source_info["id"]}, anm2_edits=edits)
+        root = ET.parse(output / "mod_a" / "resources/gfx/006.005_devil.anm2").getroot()
+        layers = {layer.get("Name") for layer in root.findall("./Content/Layers/Layer")}
+        tracks = {track.get("LayerId") for track in root.findall("./Animations/Animation/LayerAnimations/LayerAnimation")}
+        self.assertNotIn("Tag", layers)
+        self.assertNotIn("4", tracks)
 
 
 class SelectionCacheTests(unittest.TestCase):
@@ -877,6 +1212,23 @@ class SelectionCacheTests(unittest.TestCase):
                 state.save_cache()
                 restored = AppState()
                 self.assertEqual(restored.scan_result.file_cache, file_cache)
+
+    def test_anm2_edits_survive_dirty_selection_cache(self):
+        from itm.app import AppState
+
+        with tempfile.TemporaryDirectory() as temp:
+            selection_path = Path(temp) / "selection_cache.json"
+            edits = {
+                "gfx/test.anm2": {
+                    "target_source_id": "mod:a",
+                    "operations": [{"op": "remove", "layers": [{"id": "4", "name": "Tag"}]}],
+                }
+            }
+            with patch("itm.app.SELECTION_PATH", selection_path):
+                state = AppState()
+                state.save_selections({"gfx/test.anm2": "mod:a"}, {}, "key", {}, anm2_edits=edits)
+                restored = AppState()
+                self.assertEqual(restored.anm2_edits, edits)
 
     def test_applied_selection_cache_is_not_restored(self):
         from itm.app import AppState
@@ -939,7 +1291,6 @@ class SelectionCacheTests(unittest.TestCase):
                 self.assertEqual(restored.notes, {"boss:test": "保留动画"})
                 self.assertEqual(restored.mixes, {"gfx/test.anm2": {"base_source_id": "mod:a", "sheet_sources": {"0": "mod:b"}}})
                 self.assertEqual(restored.selection_key, "itm:game:mods")
-
 
 if __name__ == "__main__":
     unittest.main()

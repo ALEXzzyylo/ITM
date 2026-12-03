@@ -3,6 +3,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from .anm2_profile import png_size
 from .scanner import anm2_dependency_specs, resolve_anm2_dependency
 
 
@@ -21,11 +22,15 @@ def describe_anm2(path: Path, resolver=None) -> dict:
     spritesheets = []
     for spec in anm2_dependency_specs(path):
         logical, candidate = resolve_anm2_dependency(spec, resolver)
+        exists = candidate.exists()
+        size = png_size(candidate) if exists else None
         spritesheets.append({
             "id": spec["id"],
             "logical": logical,
             "path": str(candidate.resolve()),
-            "exists": candidate.exists(),
+            "exists": exists,
+            "width": size[0] if size else 0,
+            "height": size[1] if size else 0,
         })
 
     layers = []

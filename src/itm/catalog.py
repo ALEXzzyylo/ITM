@@ -7,6 +7,7 @@ import sqlite3
 import subprocess
 import threading
 from dataclasses import dataclass, asdict
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
@@ -32,22 +33,51 @@ CHARACTER_VARIANT_TOKENS = {
 }
 
 
+_RE_LEADING_HASH = re.compile(r"^#")
+_RE_NAME_SUFFIX = re.compile(r"_name$", re.IGNORECASE)
+_RE_NON_ALNUM = re.compile(r"[^a-z0-9]+")
+_RE_CHAR_PREFIX = re.compile(r"^(?:character|costume|animated)\s+", re.IGNORECASE)
+_RE_ANIMATED_PREFIX = re.compile(r"^animated(?=[a-z])", re.IGNORECASE)
+_RE_ID_PREFIX = re.compile(r"^\d{3}[a-z]?\s*", re.IGNORECASE)
+_RE_SINGLE_LETTER_PREFIX = re.compile(r"^[a-z]\s+", re.IGNORECASE)
+_RE_MEGA_SATAN_HEAD = re.compile(r"\bmega[\s_-]*satan2?head\b")
+_RE_MEGA_SATAN_EFFECTS = re.compile(r"\bmega[\s_-]*satan2?[\s_-]*effects?\b")
+_RE_MEGA_SATAN = re.compile(r"\bmega[\s_-]*satan2?\b")
+_RE_MOMS = re.compile(r"\bmoms\b")
+_RE_BOSS_PREFIX = re.compile(r"^(boss|monster)\s+")
+_RE_WORD_REMOVALS = {
+    word: re.compile(rf"\b{word}\b")
+    for word in ("boss", "monster", "portrait", "bossname", "playername", "achievement", "effect", "effects")
+}
+_RE_FOOT_STOMP = re.compile(r"\bfoot stomp\b")
+_RE_HAND = re.compile(r"\b(?:left|right) hand\b")
+_RE_PHASE = re.compile(r"\bphase\s*\d+\b")
+_RE_DIGITS = re.compile(r"\b\d+\b")
+_RE_CLEAN_ENTITY = re.compile(r"^\d{3}\.\d{3}[_\s-]*")
+_RE_CLEAN_ID = re.compile(r"^\d{3}[_\s-]*")
+_RE_CLEAN_PREFIX = re.compile(r"^(collectibles_|costume_|portrait_|bossname_|playername_|achievement_|boss_|monster_)")
+_RE_CLEAN_SUFFIX = re.compile(r"_\d+$")
+
+
+@lru_cache(maxsize=131072)
 def semantic_norm(value: str) -> str:
-    value = re.sub(r"^#", "", value.strip())
-    value = re.sub(r"_name$", "", value, flags=re.IGNORECASE)
+    value = _RE_LEADING_HASH.sub("", value.strip())
+    value = _RE_NAME_SUFFIX.sub("", value)
     return norm_name(value)
 
 
+@lru_cache(maxsize=65536)
 def character_key_norm(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", value.lower()).strip()
+    return _RE_NON_ALNUM.sub(" ", value.lower()).strip()
 
 
+@lru_cache(maxsize=131072)
 def character_base_name(path: str) -> str:
     name = clean_stem(Path(path).name)
-    name = re.sub(r"^(?:character|costume|animated)\s+", "", name, flags=re.IGNORECASE)
-    name = re.sub(r"^animated(?=[a-z])", "", name, flags=re.IGNORECASE)
-    name = re.sub(r"^\d{3}[a-z]?\s*", "", name, flags=re.IGNORECASE)
-    name = re.sub(r"^[a-z]\s+", "", name, flags=re.IGNORECASE)
+    name = _RE_CHAR_PREFIX.sub("", name)
+    name = _RE_ANIMATED_PREFIX.sub("", name)
+    name = _RE_ID_PREFIX.sub("", name)
+    name = _RE_SINGLE_LETTER_PREFIX.sub("", name)
     lowered = name.lower().replace("whitepony", "white pony").replace("halfchewedpony", "half chewed pony")
     tokens = lowered.split()
     while len(tokens) > 1 and tokens[-1] in CHARACTER_VARIANT_TOKENS:
@@ -55,31 +85,33 @@ def character_base_name(path: str) -> str:
     return " ".join(tokens).strip().title() or clean_stem(Path(path).name)
 
 
+@lru_cache(maxsize=131072)
 def norm_name(value: str) -> str:
     value = value.lower().replace("&", " and ")
     value = value.replace("'", "").replace("’", "")
-    value = re.sub(r"\bmega[\s_-]*satan2?head\b", "megasatan", value)
-    value = re.sub(r"\bmega[\s_-]*satan2?[\s_-]*effects?\b", "megasatan", value)
-    value = re.sub(r"\bmega[\s_-]*satan2?\b", "megasatan", value)
-    value = re.sub(r"\bmoms\b", "mom", value)
-    value = re.sub(r"^(boss|monster)\s+", "", value)
-    for word in ("boss", "monster", "portrait", "bossname", "playername", "achievement", "effect", "effects"):
-        value = re.sub(rf"\b{word}\b", " ", value)
-    value = re.sub(r"\bfoot stomp\b", " ", value)
-    value = re.sub(r"\b(?:left|right) hand\b", " ", value)
-    value = re.sub(r"\bphase\s*\d+\b", " ", value)
-    value = re.sub(r"\b\d+\b", " ", value)
-    value = re.sub(r"[^a-z0-9]+", " ", value)
+    value = _RE_MEGA_SATAN_HEAD.sub("megasatan", value)
+    value = _RE_MEGA_SATAN_EFFECTS.sub("megasatan", value)
+    value = _RE_MEGA_SATAN.sub("megasatan", value)
+    value = _RE_MOMS.sub("mom", value)
+    value = _RE_BOSS_PREFIX.sub("", value)
+    for word, pattern in _RE_WORD_REMOVALS.items():
+        value = pattern.sub(" ", value)
+    value = _RE_FOOT_STOMP.sub(" ", value)
+    value = _RE_HAND.sub(" ", value)
+    value = _RE_PHASE.sub(" ", value)
+    value = _RE_DIGITS.sub(" ", value)
+    value = _RE_NON_ALNUM.sub(" ", value)
     tokens = [t for t in value.split() if t not in {"head", "body", "leg", "hand", "the", "ii", "iii", "iv"}]
     return " ".join(tokens).strip()
 
 
+@lru_cache(maxsize=131072)
 def clean_stem(path: str) -> str:
     name = Path(path).stem
-    name = re.sub(r"^\d{3}\.\d{3}[_\s-]*", "", name)
-    name = re.sub(r"^\d{3}[_\s-]*", "", name)
-    name = re.sub(r"^(collectibles_|costume_|portrait_|bossname_|playername_|achievement_|boss_|monster_)", "", name)
-    name = re.sub(r"_\d+$", "", name)
+    name = _RE_CLEAN_ENTITY.sub("", name)
+    name = _RE_CLEAN_ID.sub("", name)
+    name = _RE_CLEAN_PREFIX.sub("", name)
+    name = _RE_CLEAN_SUFFIX.sub("", name)
     return name.replace("_", " ").strip().title() or Path(path).stem
 
 
@@ -107,6 +139,8 @@ class VanillaCatalog:
         self.conn.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         self.item_maps = {}
+        self._maps = {"items": self.item_maps}
+        self._classify_cache: dict[str, tuple] = {}
         self._init()
 
     def close(self):
@@ -143,17 +177,23 @@ class VanillaCatalog:
                 self.item_maps = json.loads(row[0])
             except (TypeError, ValueError):
                 self.item_maps = {}
+            self._maps = {"items": self.item_maps}
+            self._classify_cache.clear()
 
     def clear(self):
         with self.lock:
             self.conn.execute("DELETE FROM assets")
             self.conn.execute("DELETE FROM metadata")
             self.item_maps = {}
+            self._maps = {"items": self.item_maps}
+            self._classify_cache.clear()
             self.conn.commit()
 
     def set_item_maps(self, item_maps: dict):
         with self.lock:
             self.item_maps = item_maps
+            self._maps = {"items": self.item_maps}
+            self._classify_cache.clear()
             self.conn.execute(
                 "INSERT OR REPLACE INTO metadata (key, value) VALUES ('item_maps', ?)",
                 (json.dumps(item_maps, ensure_ascii=False),),
@@ -161,7 +201,11 @@ class VanillaCatalog:
             self.conn.commit()
 
     def classify(self, path: str):
-        return classify_asset(path, {"items": self.item_maps})
+        cached = self._classify_cache.get(path)
+        if cached is None:
+            cached = classify_asset(path, self._maps)
+            self._classify_cache[path] = cached
+        return cached
 
     def add(self, record: AssetRecord):
         with self.lock:
@@ -203,6 +247,28 @@ class VanillaCatalog:
     def count(self) -> int:
         with self.lock:
             return self.conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+
+    def costume_records(self) -> list["AssetRecord"]:
+        with self.lock:
+            rows = self.conn.execute(
+                "SELECT path, category, group_key, display_name, abs_path, "
+                "entity_id, variant, item_id, metadata FROM assets "
+                "WHERE path LIKE 'gfx/characters/costumes/%'"
+            ).fetchall()
+        return [
+            AssetRecord(
+                path=row["path"],
+                category=row["category"],
+                group_key=row["group_key"],
+                display_name=row["display_name"],
+                abs_path=row["abs_path"],
+                entity_id=row["entity_id"],
+                variant=row["variant"],
+                item_id=row["item_id"],
+                metadata=row["metadata"],
+            )
+            for row in rows
+        ]
 
 
 def _parse_xml_maps(roots: list[Path]) -> dict:
@@ -251,14 +317,36 @@ def _parse_xml_maps(roots: list[Path]) -> dict:
     return {"entities": entities, "boss_ids_by_name": boss_ids_by_name, "items": items, "players": players, "costumes": costumes}
 
 
+_RE_CLASSIFY_COLLECTIBLES = re.compile(r"collectibles_(\d+)_")
+_RE_CLASSIFY_COSTUME = re.compile(r"costume_(\d+)_")
+_RE_CLASSIFY_CHAR_ITEM = re.compile(r"characters/(\d+)_")
+_RE_CLASSIFY_ENTITY = re.compile(r"(?:^|/)(\d{3})\.(\d{3})[_-]")
+_RE_CLASSIFY_PORTRAIT = re.compile(r"portrait_(\d+)\.(\d+)_")
+_RE_CLASSIFY_BOSSNAME = re.compile(r"bossname_(\d+)\.(\d+)_")
+_RE_CLASSIFY_BOSS_SPRITE = re.compile(r"boss_(\d+)_(.+)\.png$")
+_RE_CLASSIFY_MONSTER = re.compile(r"monster_(\d+)_(.+)\.png$")
+
+
+def _normalized_items(maps: dict) -> list[tuple[str, str, dict]]:
+    cached = maps.get("_normalized_items")
+    if cached is None:
+        cached = []
+        for item_id, info in maps.get("items", {}).items():
+            normalized = semantic_norm(info.get("name", ""))
+            if normalized:
+                cached.append((normalized, item_id, info))
+        maps["_normalized_items"] = cached
+    return cached
+
+
 def classify_asset(path: str, maps: Optional[dict] = None) -> tuple[str, str, str, str, str, str]:
     maps = maps or {}
     lower = path.lower()
     display = clean_stem(path)
 
-    item_match = re.search(r"collectibles_(\d+)_", lower)
-    costume_match = re.search(r"costume_(\d+)_", lower)
-    char_item_match = re.search(r"characters/(\d+)_", lower)
+    item_match = _RE_CLASSIFY_COLLECTIBLES.search(lower)
+    costume_match = _RE_CLASSIFY_COSTUME.search(lower)
+    char_item_match = _RE_CLASSIFY_CHAR_ITEM.search(lower)
     if item_match or costume_match or char_item_match:
         item_id = str(int((item_match or costume_match or char_item_match).group(1)))
         info = maps.get("items", {}).get(item_id, {})
@@ -266,9 +354,9 @@ def classify_asset(path: str, maps: Optional[dict] = None) -> tuple[str, str, st
         category = "Costume" if costume_match or "/characters/" in lower else "Item"
         return category, f"item:{item_id}", name, "", "", item_id
 
-    entity_match = re.search(r"(?:^|/)(\d{3})\.(\d{3})[_-]", lower)
-    portrait_match = re.search(r"portrait_(\d+)\.(\d+)_", lower)
-    bossname_match = re.search(r"bossname_(\d+)\.(\d+)_", lower)
+    entity_match = _RE_CLASSIFY_ENTITY.search(lower)
+    portrait_match = _RE_CLASSIFY_PORTRAIT.search(lower)
+    bossname_match = _RE_CLASSIFY_BOSSNAME.search(lower)
     if entity_match or portrait_match or bossname_match:
         match = entity_match or portrait_match or bossname_match
         entity_id, variant = match.group(1), match.group(2)
@@ -282,14 +370,14 @@ def classify_asset(path: str, maps: Optional[dict] = None) -> tuple[str, str, st
             return "Familiar", f"familiar:{norm_name(name)}", name, entity_id, variant, ""
         return "Entity", f"entity:{entity_id}:{variant}", name, entity_id, variant, ""
 
-    boss_sprite = re.search(r"boss_(\d+)_(.+)\.png$", lower)
+    boss_sprite = _RE_CLASSIFY_BOSS_SPRITE.search(lower)
     if boss_sprite:
         name = clean_stem(Path(path).name)
         boss_id = maps.get("boss_ids_by_name", {}).get(norm_name(name), "")
         key = f"boss:{boss_id}:{norm_name(name)}" if boss_id else f"boss:{norm_name(name)}"
         return "Boss", key, name, boss_sprite.group(1), "", ""
 
-    monster_match = re.search(r"monster_(\d+)_(.+)\.png$", lower)
+    monster_match = _RE_CLASSIFY_MONSTER.search(lower)
     if monster_match:
         name = clean_stem(Path(path).name)
         return "Enemy", f"entity:{monster_match.group(1)}:{norm_name(name)}", name, monster_match.group(1), "", ""
@@ -301,9 +389,8 @@ def classify_asset(path: str, maps: Optional[dict] = None) -> tuple[str, str, st
     if "/characters/" in lower:
         name = character_base_name(path)
         base_norm = norm_name(name)
-        for item_id, info in maps.get("items", {}).items():
-            item_norm = semantic_norm(info.get("name", ""))
-            if item_norm and (base_norm == item_norm or base_norm.startswith(item_norm + " ") or base_norm.endswith(" " + item_norm)):
+        for item_norm, item_id, info in _normalized_items(maps):
+            if base_norm == item_norm or base_norm.startswith(item_norm + " ") or base_norm.endswith(" " + item_norm):
                 display_name = info.get("name") or name
                 if display_name.startswith("#"):
                     display_name = name

@@ -3,6 +3,8 @@ from __future__ import annotations
 import posixpath
 from pathlib import Path
 
+from .anm2_edit import analyze_anm2_edit
+
 
 def _dependency_path(logical: str) -> str:
     logical = logical.replace("\\", "/")
@@ -11,8 +13,9 @@ def _dependency_path(logical: str) -> str:
     return posixpath.normpath(logical)
 
 
-def audit_selections(scan_result, selections: dict, mixes: dict | None = None) -> dict:
+def audit_selections(scan_result, selections: dict, mixes: dict | None = None, anm2_edits: dict | None = None) -> dict:
     mixes = mixes or {}
+    anm2_edits = anm2_edits or {}
     issues = []
 
     def add(path: str, source_id: str, severity: str, code: str, message: str, source_label: str = ""):
@@ -92,6 +95,25 @@ def audit_selections(scan_result, selections: dict, mixes: dict | None = None) -
             continue
         add_source_issues(path, source)
         check_dependency_mix(path, source)
+
+    for path, edit in anm2_edits.items():
+        slot = scan_result.slots_by_path.get(path)
+        target_id = edit.get("target_source_id", "")
+        source = next((item for item in (slot or {}).get("sources", []) if item["id"] == target_id), None)
+        if not source:
+            add(path, target_id, "error", "edit_target_missing", "图层编辑目标来源无效")
+            continue
+        if source.get("is_vanilla") or source.get("is_copy") or source.get("is_backup"):
+            add(path, target_id, "error", "edit_target_invalid", "图层编辑目标必须是 Mod 正式来源", source.get("label", ""))
+            continue
+        if selections.get(path) != target_id:
+            add(path, target_id, "error", "edit_target_not_selected", "图层编辑目标不是当前选中的来源", source.get("label", ""))
+            continue
+        analysis = analyze_anm2_edit(Path(source["file"]), edit)
+        for issue in analysis["errors"]:
+            add(path, target_id, "error", issue["code"], issue["message"], source.get("label", ""))
+        for issue in analysis["warnings"]:
+            add(path, target_id, "warning", issue["code"], issue["message"], source.get("label", ""))
 
     errors = sum(1 for issue in issues if issue["severity"] == "error")
     warnings = sum(1 for issue in issues if issue["severity"] == "warning")

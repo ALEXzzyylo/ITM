@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import xml.etree.ElementTree as ET
@@ -8,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable
 
+from .anm2_edit import apply_anm2_edit
 from .i18n import tr
 from .scanner import ScanResult, canonical_logical_path, find_gfx_root, logical_path
 
@@ -51,13 +53,16 @@ def _apply_selections(
     progress_callback: ProgressCallback | None = None,
     clear_copies: bool = False,
     mixes: dict | None = None,
+    anm2_edits: dict | None = None,
 ) -> dict:
     removed = []
     copied = []
     mirrored = []
     mixed = []
+    edited = []
     stale_sources = []
     mixes = mixes or {}
+    anm2_edits = anm2_edits or {}
     file_index = defaultdict(list)
 
     def index_file(mod_name: str, file: Path):
@@ -202,11 +207,50 @@ def _apply_selections(
             remove_copies(logical)
         _report(progress_callback, "apply", index, len(selected))
 
+    for logical, edit in anm2_edits.items():
+        slot = scan_result.slots_by_path.get(logical)
+        target_id = edit.get("target_source_id", "")
+        source = next((item for item in (slot or {}).get("sources", []) if item["id"] == target_id), None)
+        if (
+            not source
+            or source.get("is_vanilla")
+            or source.get("is_copy")
+            or source.get("is_backup")
+            or selections.get(logical) != source["id"]
+        ):
+            stale_sources.append({"path": logical, "source_id": target_id, "reason": "edit"})
+            continue
+        mod_name = source.get("target_mod", source["mods"][0])
+        original_rel = source.get("target_rel", source["original_rel"])
+        prefix = original_rel.split("/", 1)[0]
+        dest = target_dir / mod_name / (prefix + "/" + logical)
+        if not dest.exists():
+            stale_sources.append({"path": logical, "source_id": target_id, "reason": "edit"})
+            continue
+
+        def copy_sheet(operation: dict, target_file: Path):
+            source_file = Path(operation.get("source_file", ""))
+            sheet_logical = operation.get("source_logical", "").replace("\\", "/")
+            if not sheet_logical:
+                return ""
+            if not sheet_logical.lower().startswith("gfx/"):
+                sheet_logical = "gfx/" + sheet_logical
+            sheet_dest = target_dir / mod_name / (prefix + "/" + sheet_logical)
+            sheet_dest.parent.mkdir(parents=True, exist_ok=True)
+            if sheet_dest.resolve() != source_file.resolve():
+                shutil.copy2(source_file, sheet_dest)
+                copied.append(str(sheet_dest.relative_to(target_dir)))
+            return os.path.relpath(sheet_dest, target_file.parent).replace("/", "\\")
+
+        apply_anm2_edit(dest, edit, sheet_copier=copy_sheet)
+        edited.append(str(dest.relative_to(target_dir)))
+
     return {
         "copied": copied,
         "mirrored": mirrored,
         "removed": removed,
         "mixed": mixed,
+        "anm2_edited": edited,
         "stale_sources": stale_sources,
         "processed": len(selected) - len(stale_sources),
         "unselected": max(0, len(scan_result.slots_by_path) - len(selected)),
@@ -222,12 +266,13 @@ def export_cleaned_mods(
     progress_callback: ProgressCallback | None = None,
     clear_copies: bool = False,
     mixes: dict | None = None,
+    anm2_edits: dict | None = None,
 ) -> dict:
     if output_dir.exists():
         raise RuntimeError(tr("backend.error.outputExists", path=output_dir))
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     _copy_tree(mods_dir, output_dir, "copy", progress_callback)
-    result = _apply_selections(mods_dir, output_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes)
+    result = _apply_selections(mods_dir, output_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes, anm2_edits)
     manifest = {
         "source_mods": str(mods_dir),
         "output_mods": str(output_dir),
@@ -250,13 +295,14 @@ def apply_cleaned_mods(
     progress_callback: ProgressCallback | None = None,
     clear_copies: bool = False,
     mixes: dict | None = None,
+    anm2_edits: dict | None = None,
 ) -> dict:
     if backup_dir:
         if backup_dir.exists():
             raise RuntimeError(tr("backend.error.backupExists", path=backup_dir))
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
         _copy_tree(mods_dir, backup_dir, "backup", progress_callback)
-    result = _apply_selections(mods_dir, mods_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes)
+    result = _apply_selections(mods_dir, mods_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes, anm2_edits)
     return {
         "source_mods": str(mods_dir),
         "backup_dir": str(backup_dir) if backup_dir else "",
