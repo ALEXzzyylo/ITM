@@ -428,6 +428,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   text-align: center;
 }
 .modal-viewport.white-bg { background: #fff; }
+.modal-viewport.white-bg img { background: #fff; }
 .modal-toolbar button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 .modal-viewport img {
   display: inline-block;
@@ -550,3 +551,48 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
   .sidebar { max-height: 300px; }
   .slot-list { max-height: 220px; }
 }
+
+
+.texture-edit-toggle button { border-color: #0f766e; color: #ccfbf1; }
+.texture-edit-toggle button.active { background: #0f766e; border-color: #0f766e; color: #fff; }
+.texture-edit-window { width: min(1440px, 97vw); height: 92vh; }
+#textureEditBody { padding: 14px 16px 16px; overflow: auto; }
+.texture-edit-toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; }
+.texture-edit-toolbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.texture-edit-toolbar select { max-width: 260px; padding: 5px 7px; }
+.texture-edit-hint { color: #8b949e; font-size: 11px; line-height: 1.5; margin-bottom: 10px; }
+.texture-edit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; min-height: 0; }
+.texture-edit-panel { min-width: 0; padding: 8px; background: #0b0f13; border: 1px solid #2a323c; border-radius: 9px; overflow: hidden; }
+.texture-edit-panel-title { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; color: #cbd5e1; font-size: 11px; word-break: break-all; }
+.texture-edit-view { margin-left: auto; padding: 2px 6px; font-size: 10px; white-space: nowrap; }
+.texture-edit-zoom { display: flex; align-items: center; gap: 4px; margin-left: auto; }
+.texture-edit-zoom button { padding: 3px 7px; font-size: 11px; }
+.texture-edit-zoom button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.texture-edit-scroll { width: 100%; max-height: 56vh; overflow: auto; }
+#textureEditBody.white-bg .texture-edit-scroll,
+#textureEditBody.white-bg .texture-edit-image-wrap,
+#textureEditBody.white-bg .texture-edit-image { background: #fff; }
+.texture-edit-image-wrap { position: relative; display: inline-block; max-width: 100%; line-height: 0; outline: 1px solid #475569; background: #090b0d; }
+.texture-edit-image { display: block; max-width: 100%; max-height: 56vh; width: auto; height: auto; image-rendering: pixelated; background: #090b0d; border: 1px solid #333; border-radius: 5px; }
+.texture-edit-overlay { position: absolute; inset: 0; overflow: hidden; cursor: crosshair; touch-action: none; }
+.texture-region { position: absolute; border: 1px solid #fbbf24; background: #fbbf2433; box-shadow: 0 0 0 1px #0008; pointer-events: none; }
+.texture-region-label { position: absolute; top: -17px; left: -1px; padding: 0 4px; border-radius: 3px 3px 0 0; background: #fbbf24; color: #111827; font-size: 10px; font-weight: 700; line-height: 15px; }
+.texture-resize-handle { position: absolute; width: 7px; height: 7px; background: #fff; border: 1px solid #111827; border-radius: 1px; pointer-events: none; }
+.texture-resize-handle.nw { left: -4px; top: -4px; }
+.texture-resize-handle.ne { right: -4px; top: -4px; }
+.texture-resize-handle.sw { left: -4px; bottom: -4px; }
+.texture-resize-handle.se { right: -4px; bottom: -4px; }
+.texture-region.source-region { border-color: #5eead4; background: #5eead433; }
+.texture-region.preview { border-style: dashed; border-color: #fff; background: #fff2; }
+.texture-edit-region-list { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.texture-region-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 7px; border: 1px solid #475569; border-radius: 999px; color: #cbd5e1; font-size: 11px; background: #111827; }
+.texture-region-chip button { padding: 0 3px; border: 0; background: transparent; color: #fca5a5; font-size: 15px; line-height: 1; }
+.texture-edit-section { margin-bottom: 10px; }
+.texture-edit-section-title { margin-bottom: 5px; color: #cbd5e1; font-size: 12px; font-weight: 600; }
+.texture-edit-operation { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px; margin-bottom: 5px; border: 1px solid #334155; border-radius: 7px; background: #0f172a; color: #cbd5e1; font-size: 12px; }
+.texture-edit-op-actions { display: flex; gap: 6px; }
+.texture-edit-operation button { color: #fca5a5; }
+.texture-edit-operation [data-texture-edit-operation] { color: #93c5fd; }
+.texture-edit-actions { display: flex; gap: 8px; margin: 12px 0 8px; }
+.texture-edit-loading, .texture-edit-error { padding: 18px; text-align: center; color: #94a3b8; }
+.texture-edit-error { color: #fca5a5; }

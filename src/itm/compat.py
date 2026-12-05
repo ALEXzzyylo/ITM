@@ -4,6 +4,8 @@ import posixpath
 from pathlib import Path
 
 from .anm2_edit import analyze_anm2_edit
+from .models import Source
+from .texture_edit import analyze_texture_edit
 
 
 def _dependency_path(logical: str) -> str:
@@ -13,9 +15,16 @@ def _dependency_path(logical: str) -> str:
     return posixpath.normpath(logical)
 
 
-def audit_selections(scan_result, selections: dict, mixes: dict | None = None, anm2_edits: dict | None = None) -> dict:
+def audit_selections(
+    scan_result,
+    selections: dict,
+    mixes: dict | None = None,
+    anm2_edits: dict | None = None,
+    texture_edits: dict | None = None,
+) -> dict:
     mixes = mixes or {}
     anm2_edits = anm2_edits or {}
+    texture_edits = texture_edits or {}
     issues = []
 
     def add(path: str, source_id: str, severity: str, code: str, message: str, source_label: str = ""):
@@ -28,7 +37,7 @@ def audit_selections(scan_result, selections: dict, mixes: dict | None = None, a
             "message": message,
         })
 
-    def add_source_issues(path: str, source: dict):
+    def add_source_issues(path: str, source: Source):
         for issue in source.get("dependency_issues", []):
             severity = "info" if issue.get("code") in {"cross_mod_dependency", "crop_out_of_bounds"} else "error"
             add(path, source.get("id", ""), severity, issue.get("code", "dependency"), issue.get("message", ""), source.get("label", ""))
@@ -43,7 +52,7 @@ def audit_selections(scan_result, selections: dict, mixes: dict | None = None, a
                 parts.append("缺少动画 " + ", ".join(missing_animations))
             add(path, source.get("id", ""), "info", "structure_diff", "；".join(parts), source.get("label", ""))
 
-    def check_dependency_mix(path: str, source: dict):
+    def check_dependency_mix(path: str, source: Source):
         for dep in source.get("dependencies", []):
             dep_path = _dependency_path(dep)
             dep_slot = scan_result.slots_by_path.get(dep_path)
@@ -114,6 +123,31 @@ def audit_selections(scan_result, selections: dict, mixes: dict | None = None, a
             add(path, target_id, "error", issue["code"], issue["message"], source.get("label", ""))
         for issue in analysis["warnings"]:
             add(path, target_id, "warning", issue["code"], issue["message"], source.get("label", ""))
+
+    for path, edit in texture_edits.items():
+        slot = scan_result.slots_by_path.get(path)
+        target_id = edit.get("target_source_id", "")
+        target = next((item for item in (slot or {}).get("sources", []) if item["id"] == target_id), None)
+        if not target:
+            add(path, target_id, "error", "texture_target_missing", "贴图编辑目标来源无效")
+            continue
+        if target.get("is_vanilla"):
+            add(path, target_id, "error", "texture_target_invalid", "贴图编辑目标不能是原版来源", target.get("label", ""))
+            continue
+        if selections.get(path) != target_id:
+            add(path, target_id, "error", "texture_target_not_selected", "贴图编辑目标不是当前选中的来源", target.get("label", ""))
+            continue
+        source_files = {}
+        for operation in edit.get("operations", []):
+            source_id = str(operation.get("source_id", ""))
+            source = next((item for item in (slot or {}).get("sources", []) if item["id"] == source_id), None)
+            if source and source.get("file"):
+                source_files[source_id] = Path(source["file"])
+        analysis = analyze_texture_edit(Path(target["file"]), edit, source_files)
+        for issue in analysis["errors"]:
+            add(path, target_id, "error", issue["code"], issue["message"], target.get("label", ""))
+        for issue in analysis["warnings"]:
+            add(path, target_id, "warning", issue["code"], issue["message"], target.get("label", ""))
 
     errors = sum(1 for issue in issues if issue["severity"] == "error")
     warnings = sum(1 for issue in issues if issue["severity"] == "warning")

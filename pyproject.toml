@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "itm"
-version = "0.2.0b2"
+version = "0.3.0b1"
 description = "ITM (Isaac Texture Manager) - The Binding of Isaac appearance resource conflict organizer"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["pywebview>=6.2"]
+dependencies = ["pywebview>=6.2", "Pillow>=10"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pyinstaller>=6", "build>=1"]

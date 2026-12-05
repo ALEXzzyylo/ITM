@@ -8,7 +8,7 @@
 
 Windows desktop app · per-file source selection · ANM2 mixing and structure inspection · runs locally
 
-**Current version: 0.2.0 Beta 2**
+**Current version: 0.3.0 Beta 1**
 
 </div>
 
@@ -64,6 +64,15 @@ It is aimed at appearance pack authors and users who install several overlapping
 - Image preview supports zoom in/out, fit, 1:1, and a white background toggle.
 - Experimental ANM2 editing: add/remove layers and animations, and change spritesheet references; edits stay in a draft until apply/export.
 
+### PNG texture region replacement (experimental)
+
+- Click "⚠ Texture region edit" on a PNG slot, then choose a target source and a region source from the same slot.
+- Drag on either the target or source image (the source is only used for positioning and is never modified). Rectangles can be moved and resized by their corners. Full RGBA replacement (including transparent pixels) is the default; switch to opaque-only pasting if needed.
+- Regions are copied at the same coordinates, suitable for same-size variants or extended Mod canvases; pixels outside the regions are preserved.
+- "Inverse (replace outside)" replaces everything outside the rectangles; rectangles can be dragged to reposition them.
+- Changes enter a draft and are written only on Apply or Export; saved operations can be reopened, adjusted, and updated.
+- Target and source images scroll in sync by default; uncheck this to inspect them independently. A white-background toggle makes transparent areas easier to see, and the editor preserves its zoom and scroll position across redraws. The current UI provides a basic test editor; the new UI will reuse the same `texture_edits` protocol.
+
 ### Dependency and compatibility preflight
 
 ITM records relationships between ANM2 files and textures and checks before apply/export:
@@ -114,11 +123,12 @@ ITM reads the mod load order from the latest Isaac log and combines it with DLC 
 
 ### Incremental scanning
 
+- Image URLs are versioned after apply or scan, so the UI does not keep showing stale texture thumbnails.
 - File hashes, ANM2 structures, and dependency results are cached.
 - Unchanged files are not re-hashed or re-parsed.
 - External adds, deletes, renames, replacements, and in-place edits are detected.
 - On Windows, file signatures combine NTFS change time, file ID, size, mtime, and head/middle/tail sample hashes.
-- After apply, unchanged hashes, ANM2 parse results, and unaffected slots are reused; only slots touched by the operation and ANM2s referencing them are rebuilt. Export to a new directory still needs one full scan of that output.
+- After apply, unchanged hashes, ANM2 parse results, and unaffected slots are reused; only slots touched by the operation and ANM2s referencing them are rebuilt. Vanilla cache entries not used by the targeted rebuild are kept, so later full scans do not re-read thousands of unchanged vanilla files. Export to a new directory still needs one full scan of that output.
 - Classification is cached by logical path, common regular expressions are precompiled, and dependency/file-existence lookups are reused within a scan.
 - File signatures now open each file once to read NTFS change time, size, and samples, avoiding duplicate disk access.
 - On the development machine (about 40 mods and 15k slots): a full scan from scratch takes about 20–45 seconds; a no-change rescan takes about 4–6 seconds; a one-file full rebuild takes about 8 seconds; a targeted rebuild after applying one resource takes about 5–8 seconds. Actual times depend on disk, antivirus, and mod count.
@@ -356,7 +366,7 @@ Notes:
 
 ITM distinguishes two selection states:
 
-- **Unapplied draft**: changes are restored on the next launch.
+- **Unapplied draft**: changes are restored on the next launch; a scan/refresh also restores selections, mixes, and ANM2 edit drafts from the backend.
 - **Applied**: a successful direct apply clears selections, mixes, and ANM2 edit drafts while keeping notes.
 
 Old caches without a draft flag are treated as applied and are not restored on startup.
@@ -451,11 +461,16 @@ Build outputs, virtual environments, caches, and local data are excluded by `.gi
 ITM/
 ├─ src/itm/
 │  ├─ app.py                    # Local API, desktop entry, job progress
-│  ├─ scanner.py                # Scanning, conflict model, incremental cache
+│  ├─ scanner.py                # Scan entry, traversal, incremental cache
+│  ├─ scanner_slots.py          # Slot/source construction
+│  ├─ scanner_rules.py          # Conflict, backup, and vanilla rules
+│  ├─ scanner_relations.py      # Naming variants, references, groups
+│  ├─ models.py                 # Slot/Source/Group data contracts
 │  ├─ exporter.py               # Direct apply and clean export
 │  ├─ catalog.py                # Vanilla classification database
 │  ├─ anm2.py                   # ANM2 preview description
 │  ├─ anm2_edit.py              # Layer/animation/spritesheet-reference editing
+│  ├─ texture_edit.py           # PNG region replacement
 │  ├─ anm2_profile.py           # ANM2 structure and crop analysis
 │  ├─ compat.py                 # Selection preflight
 │  ├─ i18n.py                   # Backend language pack loading and translation
@@ -466,6 +481,7 @@ ITM/
 │     ├─ i18n.js                # Frontend language loading and lookup
 │     └─ locales/               # Built-in packs (copied next to the EXE on build)
 ├─ tests/                       # Automated tests
+├─ docs/API.md                  # Local API and UI integration contract
 ├─ icon.svg                     # Vector icon source
 ├─ icon.ico                     # Multi-size Windows icon
 ├─ itm_entry.py                 # PyInstaller entry point
@@ -480,11 +496,12 @@ ITM/
 
 ## Beta notes
 
-This is the 0.2.0 Beta 2 build. The core workflow is usable and the automated suite has 89 tests. These areas are still being refined:
+This is the 0.3.0 Beta 1 build. The core workflow is usable and the automated suite has 104 tests. These areas are still being refined:
 
 - Semantic grouping and name matching may still misgroup a few resources.
 - ANM2 previews step frames by default; after switching to interpolation, complex rotation, transparency, and special animations may still differ slightly.
 - Multi-spritesheet mixing, layer/animation editing, and spritesheet-reference changes are experimental. Export or back up before applying.
+- PNG region replacement now has a basic test editor (rectangular regions with selectable alpha modes); the new UI will reuse the same protocol.
 - "Active now" depends on the mod load order in the latest Isaac log; missing logs or changed order can make it inaccurate.
 - Backup restore is a file-level rollback and does not fix problems caused by a mod's own Lua logic.
 

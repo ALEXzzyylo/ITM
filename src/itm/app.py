@@ -110,6 +110,7 @@ class AppState:
         self.notes: dict = {}
         self.mixes: dict = {}
         self.anm2_edits: dict = {}
+        self.texture_edits: dict = {}
         self.selection_key = ""
         self.carried_file_cache: dict = {}
         self.db_path = DATA_DIR / "asset_catalog.db"
@@ -211,15 +212,18 @@ class AppState:
                 self.selections = data.get("selections", {})
                 self.mixes = data.get("mixes", {})
                 self.anm2_edits = data.get("anm2_edits", {})
+                self.texture_edits = data.get("texture_edits", {})
             else:
                 self.selections = {}
                 self.mixes = {}
                 self.anm2_edits = {}
+                self.texture_edits = {}
         except Exception:
             self.selections = {}
             self.notes = {}
             self.mixes = {}
             self.anm2_edits = {}
+            self.texture_edits = {}
 
     def save_selections(
         self,
@@ -229,11 +233,13 @@ class AppState:
         mixes: dict | None = None,
         dirty: bool = True,
         anm2_edits: dict | None = None,
+        texture_edits: dict | None = None,
     ):
         self.selections = selections
         self.notes = notes
         self.mixes = mixes or {}
         self.anm2_edits = anm2_edits or {}
+        self.texture_edits = texture_edits or {}
         self.selection_key = selection_key
         SELECTION_PATH.write_text(
             json.dumps(
@@ -243,6 +249,7 @@ class AppState:
                     "notes": notes,
                     "mixes": self.mixes,
                     "anm2_edits": self.anm2_edits,
+                    "texture_edits": self.texture_edits,
                     "dirty": dirty,
                 },
                 ensure_ascii=False,
@@ -269,6 +276,7 @@ class AppState:
             "notes": self.notes,
             "mixes": self.mixes,
             "anm2_edits": self.anm2_edits,
+            "texture_edits": self.texture_edits,
             "selection_key": self.selection_key,
         }
 
@@ -347,6 +355,7 @@ def _export_job(job_id: str, data: dict):
         data.get("selections", {}),
         data.get("mixes", {}),
         data.get("anm2_edits", {}),
+        data.get("texture_edits", {}),
     )
     if not compatibility["ok"]:
         raise RuntimeError(i18n.tr("backend.error.preflightExport", count=compatibility["summary"]["errors"]))
@@ -360,6 +369,7 @@ def _export_job(job_id: str, data: dict):
         clear_copies=bool(data.get("clear_redundancies", False)),
         mixes=data.get("mixes", {}),
         anm2_edits=data.get("anm2_edits", {}),
+        texture_edits=data.get("texture_edits", {}),
     )
     _update_job(progress=92, message=i18n.tr("backend.progress.rescanExport"))
     remaining = scan_mods(
@@ -385,6 +395,7 @@ def _apply_job(job_id: str, data: dict):
         data.get("selections", {}),
         data.get("mixes", {}),
         data.get("anm2_edits", {}),
+        data.get("texture_edits", {}),
     )
     if not compatibility["ok"]:
         raise RuntimeError(i18n.tr("backend.error.preflightApply", count=compatibility["summary"]["errors"]))
@@ -398,11 +409,12 @@ def _apply_job(job_id: str, data: dict):
         clear_copies=bool(data.get("clear_redundancies", False)),
         mixes=data.get("mixes", {}),
         anm2_edits=data.get("anm2_edits", {}),
+        texture_edits=data.get("texture_edits", {}),
     )
     _update_job(progress=92, message=i18n.tr("backend.progress.rescanApply"))
     changed_paths = {
         str(STATE.mods_dir / rel)
-        for key in ("copied", "mirrored", "removed", "mixed", "anm2_edited")
+        for key in ("copied", "mirrored", "removed", "mixed", "anm2_edited", "texture_edited")
         for rel in manifest.get(key, [])
     }
     STATE.scan_result = scan_mods(
@@ -415,11 +427,11 @@ def _apply_job(job_id: str, data: dict):
         include_backup_compare=bool(data.get("include_backup_compare", True)),
         mod_order=detect_mod_order(STATE.game_dir),
         changed_paths=changed_paths if not backup_dir else None,
-        affected_logicals=set(data.get("selections", {})) | set(data.get("mixes", {})) | set(data.get("anm2_edits", {})),
+        affected_logicals=set(data.get("selections", {})) | set(data.get("mixes", {})) | set(data.get("anm2_edits", {})) | set(data.get("texture_edits", {})),
     )
     STATE.scan_result.game_dir = str(STATE.game_dir)
     STATE.save_cache()
-    STATE.save_selections({}, STATE.notes, STATE.selection_key, {}, dirty=False, anm2_edits={})
+    STATE.save_selections({}, STATE.notes, STATE.selection_key, {}, dirty=False, anm2_edits={}, texture_edits={})
     manifest["compatibility"] = compatibility
     return {"manifest": manifest, "stats": STATE.scan_result.stats}
 
@@ -585,12 +597,14 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path == "/api/save_json":
                 return self._handle_save_json(data)
             if parsed.path == "/api/selections":
+                texture_edits = data["texture_edits"] if "texture_edits" in data else STATE.texture_edits
                 STATE.save_selections(
                     data.get("selections", {}),
                     data.get("notes", {}),
                     data.get("selection_key", ""),
                     data.get("mixes", {}),
                     anm2_edits=data.get("anm2_edits", {}),
+                    texture_edits=texture_edits,
                 )
                 self._send_json({"ok": True})
                 return
@@ -607,6 +621,7 @@ class Handler(BaseHTTPRequestHandler):
             data.get("selections", {}),
             data.get("mixes", {}),
             data.get("anm2_edits", {}),
+            data.get("texture_edits", {}),
         )
         self._send_json(report)
 

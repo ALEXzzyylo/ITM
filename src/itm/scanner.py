@@ -12,11 +12,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from .anm2_profile import diff_anm2_profiles, png_size, profile_anm2, validate_crops
+from .anm2_profile import png_size, profile_anm2, validate_crops
 from .catalog import VanillaCatalog, VISUAL_EXTS
+from .models import FileSignature, Group, ScanStats, Slot
+from .scanner_relations import finalize_slots
+from .scanner_slots import SlotBuildContext, SlotBuilder
+from .scanner_rules import BACKUP_LABEL_PREFIX, slot_is_vanilla_only
 
 RESOURCE_PREFIXES = ("content/", "resources/", "resources-dlc3/", "resources.zh/")
-COSTUME_DIR = "gfx/characters/costumes/"
 
 
 def logical_path(rel: str) -> str:
@@ -37,16 +40,6 @@ def canonical_logical_path(path: str) -> str:
     return p.with_name(match.group(1) + p.suffix).as_posix()
 
 
-
-
-def costume_naming_key(path: str) -> str:
-    directory, _, filename = path.replace("\\", "/").rpartition("/")
-    stem, dot, ext = filename.rpartition(".")
-    if not dot:
-        stem, ext = filename, ""
-    normalized = re.sub(r"[\s_-]+", "_", stem)
-    suffix = f".{ext.lower()}" if dot else ""
-    return f"{directory}/{normalized}{suffix}"
 
 
 def file_hash(path: Path) -> str:
@@ -100,7 +93,7 @@ def _windows_change_time_from_handle(handle: int) -> int:
     return info.ChangeTime * 100
 
 
-def file_signature(path: Path | str) -> dict:
+def file_signature(path: Path | str) -> FileSignature:
     raw = os.fspath(path)
     sample_size = 4096
     if os.name == "nt":
@@ -334,36 +327,13 @@ def deserialize_anm2_specs(data: list[dict] | None, file_path: Path) -> list[dic
     ]
 
 
-def resource_kind(path: str) -> str:
-    lower = path.lower()
-    if lower.endswith(".anm2"):
-        return "Animation"
-    if "bosshp_icons" in lower:
-        return "Boss bar icon"
-    if "/ui/boss/" in lower and "portrait" in lower:
-        return "Portrait"
-    if "/items/collectibles/" in lower or "/items/slots/" in lower:
-        return "Item icon"
-    if "/characters/costumes/" in lower:
-        return "Costume sprite"
-    if "/bosses/" in lower:
-        return "Boss sprite"
-    if "/monsters/" in lower:
-        return "Enemy sprite"
-    if "/familiar/" in lower:
-        return "Familiar sprite"
-    if "/ui/" in lower:
-        return "UI sprite"
-    return "Sprite"
-
-
 @dataclass
 class ScanResult:
     mods_dir: str
     game_dir: str
-    groups: list[dict] = field(default_factory=list)
-    stats: dict = field(default_factory=dict)
-    slots_by_path: dict[str, dict] = field(default_factory=dict)
+    groups: list[Group] = field(default_factory=list)
+    stats: ScanStats = field(default_factory=dict)
+    slots_by_path: dict[str, Slot] = field(default_factory=dict)
     file_cache: dict[str, dict] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
@@ -396,7 +366,7 @@ def scan_mods(
     mod_rank = {name: index for index, name in enumerate(ordered_mod_names)}
     roots = [(mods_dir, "")]
     if backup_dir and backup_dir.exists():
-        roots.append((backup_dir, "备份/"))
+        roots.append((backup_dir, BACKUP_LABEL_PREFIX))
     normalized_roots = [
         (os.path.normcase(os.path.abspath(str(root))), str(root))
         for root, _ in roots
@@ -620,7 +590,7 @@ def scan_mods(
                     continue
                 break
 
-    slots = []
+    slots: list[Slot] = []
     vanilla_only_paths = 0
     backup_only_paths = 0
     backup_compare_paths = 0
@@ -629,7 +599,7 @@ def scan_mods(
 
     def _resolve_dependency(source_file: Path, raw: str, logicals: list[str]):
         source_label = path_to_mod.get(os.path.abspath(str(source_file)), "")
-        source_is_backup = source_label.startswith("备份/")
+        source_is_backup = source_label.startswith(BACKUP_LABEL_PREFIX)
         for logical in logicals:
             catalog_path = logical if logical.lower().startswith("gfx/") else "gfx/" + logical
             entries = occurrences.get(catalog_path, [])
@@ -638,7 +608,7 @@ def scan_mods(
             entries = sorted(
                 entries,
                 key=lambda entry: (
-                    entry["mod"].startswith("备份/") != source_is_backup,
+                    entry["mod"].startswith(BACKUP_LABEL_PREFIX) != source_is_backup,
                     entry["is_copy"],
                     entry["mod"] != source_label,
                     entry["mod"].lower(),
@@ -726,6 +696,23 @@ def scan_mods(
                 issues.extend(validate_crops(profile, sheet_sizes))
         return issues
 
+    builder = SlotBuilder(
+        SlotBuildContext(
+            catalog=catalog,
+            catalog_record=catalog_record,
+            get_file_data=get_file_data,
+            dependency_data=dependency_data,
+            resolve_dependency=resolve_dependency,
+            spritesheet_details=anm2_spritesheet_details_from_specs,
+            preview_images=preview_images_for_file,
+            analyze_dependencies=analyze_dependencies,
+            exists_cache=dependency_exists_cache,
+            mod_rank=mod_rank,
+            include_vanilla_only=include_vanilla_only,
+            include_backup_only=include_backup_only,
+            include_backup_compare=include_backup_compare,
+        )
+    )
     for key, items in occurrences.items():
         logical = logical_display.get(key, items[0]["logical"])
         if reuse_previous and logical.lower() not in affected_lower:
@@ -734,301 +721,21 @@ def scan_mods(
                 previous_slot.pop("naming_variants", None)
                 slots.append(previous_slot)
                 continue
-        has_copies = any(item["is_copy"] for item in items)
-        by_hash: dict[str, list[dict]] = defaultdict(list)
-        for item in items:
-            by_hash[item["hash"]].append(item)
-        vanilla = catalog_record(logical)
-        vanilla_hash = None
-        vanilla_specs: list[dict] = []
-        vanilla_profile: dict | None = None
-        if vanilla:
-            vanilla_hash, vanilla_specs, vanilla_profile = get_file_data(Path(vanilla.abs_path), scope="vanilla")
-        mod_hash_count = len(by_hash)
-        current_entries = [item for item in items if not item["mod"].startswith("备份/")]
-        backup_entries = [item for item in items if item["mod"].startswith("备份/")]
-        backup_only = not current_entries and bool(backup_entries)
-        runtime_entries = [entry for entry in current_entries if not entry["is_copy"]]
-        runtime_mod_names = {entry["mod"] for entry in runtime_entries}
-        runtime_prefixes = {entry["target_rel"].split("/", 1)[0].lower() for entry in runtime_entries}
-        current_hashes = {entry["hash"] for entry in current_entries}
-        has_current_copies = any(entry["is_copy"] for entry in current_entries)
-        actual_conflict = (
-            len(runtime_mod_names) > 1
-            or len(runtime_prefixes) > 1
-            or len(current_hashes) > 1
-            or has_current_copies
-        )
-        backup_compare = bool(current_entries and backup_entries and not actual_conflict)
-        if backup_only:
-            if not include_backup_only:
+        slot, excluded_backup_only = builder.build(logical, items)
+        if slot is None:
+            if excluded_backup_only:
                 excluded_backup_only_paths += 1
-                continue
-        elif not actual_conflict:
-            if backup_compare:
-                if not include_backup_compare:
-                    continue
-            elif include_vanilla_only and vanilla_hash and vanilla_hash not in current_hashes:
-                pass
-            else:
-                continue
-        if vanilla_hash:
-            by_hash[vanilla_hash]  # ensure key exists
-
-        record = vanilla
-        if record:
-            category = record.category
-            group_key = record.group_key
-            display_name = record.display_name
-        else:
-            category, group_key, display_name, _, _, _ = catalog.classify(logical)
-
-        sources = []
-        vanilla_dependencies, vanilla_dependency_paths = dependency_data(Path(vanilla.abs_path), vanilla_specs) if vanilla else ([], {})
-        vanilla_spritesheets = anm2_spritesheet_details_from_specs(
-            vanilla_specs,
-            resolver=lambda raw, logicals: resolve_dependency(Path(vanilla.abs_path), raw, logicals),
-            exists_cache=dependency_exists_cache,
-        ) if vanilla else []
-        # Vanilla ANM2s may reference unused layer ids; the game ignores them.
-        vanilla_dependency_issues = [
-            issue for issue in analyze_dependencies("Vanilla", vanilla_profile, vanilla_spritesheets)
-            if issue.get("code") != "missing_animation_layer"
-        ]
-        if vanilla and vanilla_hash:
-            sources.append(
-                {
-                    "id": "vanilla",
-                    "label": "原版",
-                    "mods": ["Vanilla"],
-                    "is_vanilla": True,
-                    "is_copy": False,
-                    "is_backup": False,
-                    "is_current": backup_only,
-                    "is_effective": False,
-                    "hash": vanilla_hash,
-                    "file": vanilla.abs_path,
-                    "original_rel": vanilla.path,
-                    "target_rel": vanilla.path,
-                    "anm2_path": vanilla.abs_path if Path(vanilla.abs_path).suffix.lower() == ".anm2" else None,
-                    "previews": preview_images_for_file(
-                        Path(vanilla.abs_path),
-                        vanilla_specs,
-                        resolver=lambda raw, logicals: resolve_dependency(Path(vanilla.abs_path), raw, logicals),
-                        exists_cache=dependency_exists_cache,
-                    ),
-                    "dependencies": vanilla_dependencies,
-                    "dependency_paths": vanilla_dependency_paths,
-                    "spritesheets": vanilla_spritesheets,
-                    "anm2_profile": vanilla_profile,
-                    "structure_diff": {},
-                    "dependency_issues": vanilla_dependency_issues,
-                }
-            )
-        ordered = sorted(items, key=lambda entry: (entry["is_copy"], entry["mod"].lower(), entry["original_rel"].lower()))
-
-        def base_source_id(entry):
-            source_id = "mod:" + entry["mod"]
-            if entry["is_copy"]:
-                source_id += ":copy:" + Path(entry["original_rel"]).name
-            return source_id
-
-        id_counts = Counter(base_source_id(entry) for entry in ordered)
-        for entry in ordered:
-            matches_vanilla = bool(vanilla and entry["hash"] == vanilla_hash)
-            dependencies, dependency_paths = dependency_data(Path(entry["file"]), entry["anm2_specs"])
-            spritesheets = anm2_spritesheet_details_from_specs(
-                entry["anm2_specs"],
-                resolver=lambda raw, logicals: resolve_dependency(Path(entry["file"]), raw, logicals),
-                exists_cache=dependency_exists_cache,
-            )
-            dependency_issues = analyze_dependencies(entry["mod"], entry["anm2_profile"], spritesheets)
-            structure_diff = diff_anm2_profiles(vanilla_profile or {}, entry["anm2_profile"] or {}) if vanilla_profile and entry["anm2_profile"] and entry["hash"] != vanilla_hash else {}
-            label = entry["mod"] if not entry["is_copy"] else entry["mod"] + " - " + Path(entry["original_rel"]).name
-            if matches_vanilla:
-                label += "（与原版相同）"
-            source_id = base_source_id(entry)
-            if id_counts[source_id] > 1:
-                source_id += ":path:" + entry["original_rel"]
-            sources.append(
-                {
-                    "id": source_id,
-                    "label": label,
-                    "mods": [entry["mod"]],
-                    "target_mod": entry["target_mod"],
-                    "is_vanilla": False,
-                    "is_copy": entry["is_copy"],
-                    "is_backup": entry["mod"].startswith("备份/"),
-                    "is_current": not entry["mod"].startswith("备份/"),
-                    "is_effective": False,
-                    "matches_vanilla": matches_vanilla,
-                    "hash": entry["hash"],
-                    "file": entry["file"],
-                    "original_rel": entry["original_rel"],
-                    "target_rel": entry["target_rel"],
-                    "anm2_path": entry["file"] if Path(entry["file"]).suffix.lower() == ".anm2" else None,
-                    "previews": preview_images_for_file(
-                        Path(entry["file"]),
-                        entry["anm2_specs"],
-                        resolver=lambda raw, logicals: resolve_dependency(Path(entry["file"]), raw, logicals),
-                        exists_cache=dependency_exists_cache,
-                    ),
-                    "dependencies": dependencies,
-                    "dependency_paths": dependency_paths,
-                    "spritesheets": spritesheets,
-                    "anm2_profile": entry["anm2_profile"],
-                    "structure_diff": structure_diff,
-                    "dependency_issues": dependency_issues,
-                }
-            )
-        sources.sort(key=lambda s: (0 if s["is_vanilla"] else 1, s["label"].lower()))
-        runtime_sources = [
-            source for source in sources
-            if not source["is_vanilla"] and not source["is_backup"] and not source["is_copy"]
-        ]
-        vanilla_source = next((source for source in sources if source["is_vanilla"]), None)
-        effective_source = None
-        if runtime_sources:
-            def runtime_priority(source):
-                mod_name = source.get("mods", [""])[0]
-                prefix = source.get("target_rel", "").split("/", 1)[0].lower()
-                prefix_rank = {"resources-dlc3": 3, "resources": 2, "content": 1}.get(prefix, 0)
-                return (mod_rank.get(mod_name, len(mod_rank)), prefix_rank)
-            effective_source = max(runtime_sources, key=runtime_priority)
-        elif vanilla_source:
-            effective_source = vanilla_source
-        for source in sources:
-            source["is_effective"] = source is effective_source
-        effective_source_id = effective_source["id"] if effective_source else None
-        mod_sources = [s for s in sources if not s["is_vanilla"]]
-        runtime_entries = [entry for entry in current_entries if not entry["is_copy"]]
-        runtime_mod_names = {entry["mod"] for entry in runtime_entries}
-        runtime_prefixes = {entry["target_rel"].split("/", 1)[0].lower() for entry in runtime_entries}
-        same_content_only = len(runtime_mod_names) > 1 and len({entry["hash"] for entry in runtime_entries}) == 1
-        if backup_only:
-            conflict_type = "backup_only"
-        elif backup_compare:
-            conflict_type = "backup_compare"
-        elif len(runtime_mod_names) <= 1 and len(runtime_prefixes) <= 1:
-            conflict_type = "redundant_copies" if has_copies else "intra_mod_override"
-        elif len(runtime_mod_names) <= 1:
-            conflict_type = "intra_mod_dlc_fallback" if {"resources", "resources-dlc3"}.issubset(runtime_prefixes) else "intra_mod_override"
-        elif len(runtime_prefixes) > 1:
-            conflict_type = "cross_mod_dlc_override"
-        else:
-            conflict_type = "cross_mod_same_namespace"
-        dlc_sources = [s for s in mod_sources if not s["is_copy"] and not s["is_backup"] and s["target_rel"].lower().startswith("resources-dlc3/")]
-        slot = {
-            "path": logical,
-            "folded_path": logical.lower(),
-            "kind": resource_kind(logical),
-            "category": category,
-            "group_key": group_key,
-            "display_name": display_name,
-            "conflict_type": conflict_type,
-            "has_copies": has_copies,
-            "same_content_only": same_content_only,
-            "backup_only": backup_only,
-            "backup_compare": backup_compare,
-            "has_current_mod": bool(current_entries),
-            "effective_source_id": effective_source_id,
-            "dlc_priority_source": dlc_sources[0]["id"] if dlc_sources else None,
-            "sources": sources,
-        }
+            continue
         slots.append(slot)
 
-    def is_vanilla_only(slot: dict) -> bool:
-        if not include_vanilla_only or slot.get("backup_only") or slot.get("backup_compare"):
-            return False
-        current = [source for source in slot.get("sources", []) if not source.get("is_vanilla") and not source.get("is_backup")]
-        vanilla = next((source for source in slot.get("sources", []) if source.get("is_vanilla")), None)
-        if not current or not vanilla or not vanilla.get("hash"):
-            return False
-        runtime = [source for source in current if not source.get("is_copy")]
-        runtime_mods = {(source.get("mods") or [""])[0] for source in runtime}
-        runtime_prefixes = {(source.get("target_rel") or "").split("/", 1)[0].lower() for source in runtime}
-        current_hashes = {source.get("hash") for source in current}
-        actual_conflict = (
-            len(runtime_mods) > 1
-            or len(runtime_prefixes) > 1
-            or len(current_hashes) > 1
-            or any(source.get("is_copy") for source in current)
-        )
-        return not actual_conflict and vanilla.get("hash") not in current_hashes
-
-    vanilla_only_paths = sum(1 for slot in slots if is_vanilla_only(slot))
+    for slot in slots:
+        if "vanilla_only" not in slot:
+            slot["vanilla_only"] = slot_is_vanilla_only(slot, include_vanilla_only)
+    vanilla_only_paths = sum(1 for slot in slots if slot.get("vanilla_only"))
     backup_only_paths = sum(1 for slot in slots if slot.get("backup_only")) + excluded_backup_only_paths
     backup_compare_paths = sum(1 for slot in slots if slot.get("backup_compare"))
 
-    slot_by_path = {slot["path"]: slot for slot in slots}
-    naming_groups: dict[str, list[str]] = defaultdict(list)
-    for slot in slots:
-        if slot["path"].startswith(COSTUME_DIR):
-            naming_groups[costume_naming_key(slot["path"])].append(slot["path"])
-    for paths in naming_groups.values():
-        if len(paths) < 2:
-            continue
-        for path in paths:
-            slot_by_path[path]["naming_variants"] = sorted(other for other in paths if other != path)
-
-    variant_paths = {
-        path.lower(): path
-        for paths in naming_groups.values() for path in paths
-    }
-    reference_map: dict[str, list[dict]] = defaultdict(list)
-    for slot in slots:
-        for source in slot["sources"]:
-            if not source.get("is_effective") or Path(source["file"]).suffix.lower() != ".anm2":
-                continue
-            mod_label = source.get("mods", [source.get("label", "")])[0]
-            for dep in source.get("dependencies", []):
-                dep_path = dep if dep.lower().startswith("gfx/") else "gfx/" + dep
-                variant = variant_paths.get(dep_path.lower())
-                if variant:
-                    reference_map[variant].append({"mod": mod_label, "anm2": slot["path"]})
-    for slot in slots:
-        entries = reference_map.get(slot["path"], [])
-        seen = set()
-        unique = []
-        for entry in entries:
-            marker = (entry["mod"], entry["anm2"])
-            if marker in seen:
-                continue
-            seen.add(marker)
-            unique.append(entry)
-        slot["naming_references"] = unique
-
-    slot_paths = {slot["path"] for slot in slots}
-    slot_paths_folded = {path.lower(): path for path in slot_paths}
-    related_paths: dict[str, set[str]] = defaultdict(set)
-    for slot in slots:
-        for source in slot["sources"]:
-            for dep in source.get("dependencies", []):
-                dep_path = dep if dep.lower().startswith("gfx/") else "gfx/" + dep
-                dep_path = slot_paths_folded.get(dep_path.lower(), dep_path)
-                if dep_path in slot_paths and dep_path != slot["path"]:
-                    related_paths[slot["path"]].add(dep_path)
-                    related_paths[dep_path].add(slot["path"])
-    for slot in slots:
-        slot["related_paths"] = sorted(related_paths.get(slot["path"], set()))
-        slot["related_anm2_paths"] = [path for path in slot["related_paths"] if path.lower().endswith(".anm2")]
-
-    grouped: dict[str, dict] = {}
-    for slot in slots:
-        group = grouped.setdefault(
-            slot["group_key"],
-            {
-                "group_key": slot["group_key"],
-                "title": slot["display_name"],
-                "category": slot["category"],
-                "slots": [],
-            },
-        )
-        group["slots"].append(slot)
-
-    groups = sorted(grouped.values(), key=lambda g: (g["category"], g["title"].lower(), g["group_key"]))
-    for group in groups:
-        group["slots"].sort(key=lambda s: (s["kind"], s["path"]))
+    groups, slot_by_path = finalize_slots(slots)
 
     case_conflicts = [paths for paths in case_variants.values() if len(paths) > 1]
     all_sources = [source for slot in slots for source in slot["sources"] if not source.get("is_backup")]
@@ -1075,6 +782,14 @@ def scan_mods(
         "anm2_crop_hints": crop_hint_count,
         "anm2_structure_diffs": structure_diff_count,
     }
+    # Targeted rebuilds only load vanilla files used by affected slots.
+    # Keep the rest of the previous vanilla cache so a later full scan does
+    # not have to re-open thousands of unchanged catalog files.
+    if previous_cache:
+        for key, item in previous_cache.items():
+            if item.get("scope") == "vanilla":
+                file_cache.setdefault(key, item)
+
     result = ScanResult(str(mods_dir), "", groups, stats)
     result.slots_by_path = slot_by_path
     result.file_cache = file_cache

@@ -889,6 +889,26 @@ class ScannerExportTests(unittest.TestCase):
         self.assertTrue(second.stats["incremental_hit"])
         self.assertEqual(second.stats["conflict_paths"], 1)
 
+    def test_targeted_rescan_preserves_unused_vanilla_cache(self):
+        item_rel = "resources/gfx/items/collectibles/collectibles_001_test.png"
+        costume_rel = "resources/gfx/characters/costumes/costume_001_test.png"
+        self.write_mod_file("mod_a", item_rel, b"a")
+        self.write_mod_file("mod_b", item_rel, b"b")
+        self.write_mod_file("mod_a", costume_rel, b"ca")
+        self.write_mod_file("mod_b", costume_rel, b"cb")
+        first = scan_mods(self.mods, self.catalog)
+        vanilla_keys = {key for key, item in first.file_cache.items() if item.get("scope") == "vanilla"}
+        self.assertGreaterEqual(len(vanilla_keys), 2)
+        targeted = scan_mods(
+            self.mods,
+            self.catalog,
+            previous=first,
+            changed_paths={str(self.mods / "mod_a" / item_rel)},
+            affected_logicals={"gfx/items/collectibles/collectibles_001_test.png"},
+        )
+        targeted_vanilla_keys = {key for key, item in targeted.file_cache.items() if item.get("scope") == "vanilla"}
+        self.assertTrue(vanilla_keys.issubset(targeted_vanilla_keys))
+
     def test_incremental_scan_detects_external_modification(self):
         rel = "resources/gfx/items/collectibles/collectibles_001_test.png"
         self.write_mod_file("mod_a", rel, b"aaa")

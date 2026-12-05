@@ -7,7 +7,9 @@ const state = {
   notes: {},
   mixes: {},
   anm2Edits: {},
+  textureEdits: {},
   anm2EditSlotPath: null,
+  textureEditSlotPath: null,
   mixSlotPath: null,
   mixActiveSheet: null,
   storageKey: "",
@@ -18,6 +20,12 @@ const state = {
 };
 
 let editSession = null;
+let textureEditSession = null;
+let imageRevision = Date.now();
+
+function imageUrl(path) {
+  return `/api/image?path=${encodeURIComponent(path)}&v=${imageRevision}`;
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -57,13 +65,14 @@ function saveState(dirty = true) {
   if (!state.storageKey) return;
   localStorage.setItem(
     state.storageKey,
-    JSON.stringify({ selections: state.selections, notes: state.notes, mixes: state.mixes, anm2_edits: state.anm2Edits, dirty })
+    JSON.stringify({ selections: state.selections, notes: state.notes, mixes: state.mixes, anm2_edits: state.anm2Edits, texture_edits: state.textureEdits, dirty })
   );
   const payload = JSON.stringify({
     selections: state.selections,
     notes: state.notes,
     mixes: state.mixes,
     anm2_edits: state.anm2Edits,
+    texture_edits: state.textureEdits,
     selection_key: state.storageKey,
     dirty,
   });
@@ -114,6 +123,7 @@ function loadState() {
   state.notes = {};
   state.mixes = {};
   state.anm2Edits = {};
+  state.textureEdits = {};
   if (!state.storageKey) return;
   try {
     const saved = JSON.parse(localStorage.getItem(state.storageKey) || "{}");
@@ -121,6 +131,7 @@ function loadState() {
     state.selections = saved.dirty ? (saved.selections || {}) : {};
     state.mixes = saved.dirty ? (saved.mixes || {}) : {};
     state.anm2Edits = saved.dirty ? (saved.anm2_edits || {}) : {};
+    state.textureEdits = saved.dirty ? (saved.texture_edits || {}) : {};
   } catch (_) {}
 }
 
@@ -144,6 +155,7 @@ async function loadStatus(statusArg = null) {
         state.notes = status.notes || {};
         state.mixes = status.mixes || {};
         state.anm2Edits = status.anm2_edits || {};
+        state.textureEdits = status.texture_edits || {};
       }
       $("status").textContent = t("status.ready");
       if (status.cache_time) toast(t("toast.cacheLoaded"), false, true);
@@ -263,10 +275,10 @@ async function scan(options = {}) {
         rebuild_catalog: $("rebuildCatalog").checked,
         include_vanilla_only: $("includeVanillaOnly").checked,
         include_backup_only: $("includeBackupOnly").checked,
-      include_backup_compare: $("includeBackupCompare").checked,
         include_backup_compare: $("includeBackupCompare").checked,
       }),
     });
+    imageRevision += 1;
     state.modsDir = result.status?.mods_dir || modsDir;
     state.storageKey = `itm:${result.status?.game_dir || gameDir}:${state.modsDir}`;
     loadState();
@@ -274,6 +286,8 @@ async function scan(options = {}) {
       state.selections = result.status.selections || {};
       state.notes = result.status.notes || {};
       state.mixes = result.status.mixes || {};
+      state.anm2Edits = result.status.anm2_edits || {};
+      state.textureEdits = result.status.texture_edits || {};
     }
     $("status").textContent = t("status.scanDone");
     renderStats(result.stats);
@@ -365,6 +379,7 @@ async function loadConflicts() {
   const first = filteredGroups()[0]?.group_key || null;
   selectGroup(state.activeGroup && filteredGroups().some((g) => g.group_key === state.activeGroup) ? state.activeGroup : first);
   if (editSession) closeAnm2Edit();
+  if (textureEditSession) closeTextureEdit(false);
 }
 
 function isHiddenSameContent(slot) {
@@ -531,7 +546,7 @@ function displaySourceLabel(source) {
 
 function sourceMediaMarkup(source) {
   const previews = (source.previews || []).map((path) =>
-    `<img loading="lazy" src="/api/image?path=${encodeURIComponent(path)}" alt="">`
+    `<img loading="lazy" src="${imageUrl(path)}" alt="">`
   ).join("");
   return source.anm2_path
     ? `<div class="anm2-preview" data-path="${escapeHtml(source.anm2_path)}" data-mode="sheets">
@@ -561,7 +576,7 @@ function sourceCard(slot, source) {
     <div class="source-head">
       <input type="radio" name="slot:${escapeHtml(slot.path)}" value="${escapeHtml(source.id)}" ${selected ? "checked" : ""} ${currentVanilla ? "disabled" : ""}>
       <div>
-        <div class="source-title">${escapeHtml(displaySourceLabel(source))}${source.is_vanilla ? badge("vanilla", t("source.vanilla"), "source.hint.vanilla") : ""}${source.is_backup ? badge("backup", t("source.backupRecoverable"), "source.hint.backup") : ""}${currentVanilla ? badge("current", t("source.currentState"), "source.hint.current") : ""}${source.is_effective ? badge("effective", t("source.effective"), "source.hint.effective") : ""}${restoreIssueCount ? badge("info", t("source.restoreCheck"), "source.hint.restoreCheck") : ""}${dependencyErrors.length ? badge("error", t("source.dependencyError"), "source.hint.dependencyError") : ""}${dependencyInfos.some((issue) => issue.code === "cross_mod_dependency") ? badge("info", t("source.mixHint"), "source.hint.mix") : ""}${hasStructureDiff && !source.is_backup ? badge("info", t("source.structureDiff"), "source.hint.structure") : ""}${source.matches_vanilla ? badge("vanilla", t("source.sameAsVanilla"), "source.hint.sameVanilla") : ""}${source.is_copy ? badge("copy", t("source.copy"), "source.hint.copy") : ""}${slot.dlc_priority_source === source.id ? badge("dlc-priority", t("source.dlcPriority"), "source.hint.dlcPriority") : ""}${state.anm2Edits[slot.path]?.target_source_id === source.id ? badge("edit", t("source.pendingEdit"), "source.hint.pendingEdit") : ""}</div>
+        <div class="source-title">${escapeHtml(displaySourceLabel(source))}${source.is_vanilla ? badge("vanilla", t("source.vanilla"), "source.hint.vanilla") : ""}${source.is_backup ? badge("backup", t("source.backupRecoverable"), "source.hint.backup") : ""}${currentVanilla ? badge("current", t("source.currentState"), "source.hint.current") : ""}${source.is_effective ? badge("effective", t("source.effective"), "source.hint.effective") : ""}${restoreIssueCount ? badge("info", t("source.restoreCheck"), "source.hint.restoreCheck") : ""}${dependencyErrors.length ? badge("error", t("source.dependencyError"), "source.hint.dependencyError") : ""}${dependencyInfos.some((issue) => issue.code === "cross_mod_dependency") ? badge("info", t("source.mixHint"), "source.hint.mix") : ""}${hasStructureDiff && !source.is_backup ? badge("info", t("source.structureDiff"), "source.hint.structure") : ""}${source.matches_vanilla ? badge("vanilla", t("source.sameAsVanilla"), "source.hint.sameVanilla") : ""}${source.is_copy ? badge("copy", t("source.copy"), "source.hint.copy") : ""}${slot.dlc_priority_source === source.id ? badge("dlc-priority", t("source.dlcPriority"), "source.hint.dlcPriority") : ""}${state.anm2Edits[slot.path]?.target_source_id === source.id ? badge("edit", t("source.pendingEdit"), "source.hint.pendingEdit") : ""}${state.textureEdits[slot.path]?.target_source_id === source.id ? badge("edit", t("detail.pendingTextureEdit"), "source.hint.pendingEdit") : ""}</div>
         <div class="hash">${escapeHtml((source.hash || "").slice(0, 16))}</div>
         <div class="hash">${escapeHtml(source.original_rel || "")}</div>
       </div>
@@ -575,7 +590,7 @@ function loadPreviewImage(path) {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error(t("preview.imageLoadFailed")));
-    img.src = `/api/image?path=${encodeURIComponent(path)}`;
+    img.src = imageUrl(path);
   });
 }
 
@@ -777,7 +792,7 @@ function renderRegionContent(element) {
       }
     }
     return `<div class="annotated-sheet" data-sheet-id="${escapeHtml(sheet.id)}">
-      <img src="/api/image?path=${encodeURIComponent(sheet.path)}" alt="">
+      <img src="${imageUrl(sheet.path)}" alt="">
       ${rects.length ? `<div class="sheet-overlay">${rects.join("")}</div>` : ""}
     </div>`;
   }).join("");
@@ -1493,6 +1508,616 @@ function commitEditOperation(operation) {
   toast(t("anm2edit.saved"));
 }
 
+function canTextureEdit(slot) {
+  if (!slot || !slot.path.toLowerCase().endsWith(".png")) return false;
+  return slot.sources.length > 1 && slot.sources.some((source) => !source.is_vanilla);
+}
+
+function textureEditTargetSources(slot) {
+  return (slot?.sources || []).filter((source) => !source.is_vanilla);
+}
+
+function textureEditTarget(slot) {
+  const draft = state.textureEdits[slot.path];
+  const targets = textureEditTargetSources(slot);
+  return targets.find((source) => source.id === draft?.target_source_id)
+    || targets.find((source) => source.id === state.selections[slot.path])
+    || targets.find((source) => !source.is_backup && !source.is_copy)
+    || targets[0]
+    || null;
+}
+
+function textureEditSource(slot, target) {
+  const draft = state.textureEdits[slot.path];
+  const lastOperation = draft?.operations?.[draft.operations.length - 1];
+  return slot.sources.find((source) => source.id === lastOperation?.source_id)
+    || slot.sources.find((source) => source.id !== target?.id)
+    || target
+    || null;
+}
+
+function textureImageUrl(source) {
+  return imageUrl(source?.file || "");
+}
+
+function textureRegionStyle(region, width, height) {
+  if (!width || !height) return "";
+  return `left:${(region.x / width) * 100}%;top:${(region.y / height) * 100}%;width:${(region.width / width) * 100}%;height:${(region.height / height) * 100}%;`;
+}
+
+function openTextureEditMode(slotPath) {
+  const group = state.groups.find((entry) => entry.slots.some((slot) => slot.path === slotPath));
+  const slot = group?.slots.find((entry) => entry.path === slotPath);
+  if (!slot || !canTextureEdit(slot)) {
+    toast(t("textureedit.needTarget"), true);
+    return;
+  }
+  if (state.textureEditSlotPath === slotPath && textureEditSession) {
+    closeTextureEdit();
+    return;
+  }
+  const target = textureEditTarget(slot);
+  const source = textureEditSource(slot, target);
+  if (!target || !source) {
+    toast(t("textureedit.needTarget"), true);
+    return;
+  }
+  state.textureEditSlotPath = slotPath;
+  textureEditSession = {
+    slotPath,
+    targetId: target.id,
+    sourceId: source.id,
+    mode: "replace",
+    invert: false,
+    zoom: 0,
+    syncScroll: true,
+    syncingScroll: false,
+    whiteBg: false,
+    regions: [],
+    drawing: null,
+    dragging: null,
+    resizing: null,
+    editingIndex: null,
+    loading: true,
+    error: "",
+    targetUrl: textureImageUrl(target),
+    sourceUrl: textureImageUrl(source),
+    targetWidth: 0,
+    targetHeight: 0,
+    sourceWidth: 0,
+    sourceHeight: 0,
+  };
+  $("textureEditModal").classList.remove("hidden");
+  renderTextureEdit();
+  loadTextureEditImages();
+}
+
+function closeTextureEdit(refresh = true) {
+  textureEditSession = null;
+  state.textureEditSlotPath = null;
+  $("textureEditModal").classList.add("hidden");
+  $("textureEditBody").innerHTML = "";
+  if (refresh) refreshVisibleGroup();
+}
+
+async function loadTextureEditImages() {
+  const session = textureEditSession;
+  if (!session) return;
+  const group = state.groups.find((entry) => entry.slots.some((slot) => slot.path === session.slotPath));
+  const slot = group?.slots.find((entry) => entry.path === session.slotPath);
+  const target = slot?.sources.find((source) => source.id === session.targetId);
+  const source = slot?.sources.find((source) => source.id === session.sourceId);
+  if (!target?.file || !source?.file) {
+    session.loading = false;
+    session.error = t("textureedit.noPreview");
+    renderTextureEdit();
+    return;
+  }
+  const savedScroll = captureTextureEditScroll();
+  session.targetUrl = textureImageUrl(target);
+  session.sourceUrl = textureImageUrl(source);
+  session.loading = true;
+  session.error = "";
+  renderTextureEdit();
+  try {
+    const [targetImage, sourceImage] = await Promise.all([
+      loadPreviewImage(target.file),
+      loadPreviewImage(source.file),
+    ]);
+    if (textureEditSession !== session) return;
+    session.targetWidth = targetImage.naturalWidth;
+    session.targetHeight = targetImage.naturalHeight;
+    session.sourceWidth = sourceImage.naturalWidth;
+    session.sourceHeight = sourceImage.naturalHeight;
+    session.loading = false;
+    renderTextureEdit(savedScroll);
+  } catch (error) {
+    if (textureEditSession !== session) return;
+    session.loading = false;
+    session.error = error.message || t("textureedit.noPreview");
+    renderTextureEdit(savedScroll);
+  }
+}
+
+function textureRegionMarkup(region, index, width, height, source = false) {
+  const handles = ["nw", "ne", "sw", "se"].map((handle) =>
+    `<span class="texture-resize-handle ${handle}" data-texture-handle="${handle}"></span>`
+  ).join("");
+  return `<span class="texture-region ${source ? "source-region" : ""}" data-texture-region-index="${index}" style="${textureRegionStyle(region, width, height)}"><span class="texture-region-label">${index + 1}</span>${handles}</span>`;
+}
+
+function captureTextureEditScroll() {
+  const body = $("textureEditBody");
+  const items = {};
+  body.querySelectorAll("[data-texture-scroll]").forEach((element) => {
+    items[element.dataset.textureScroll] = [element.scrollLeft, element.scrollTop];
+  });
+  return { body: body.scrollTop, items };
+}
+
+function renderTextureEdit(scrollState = null) {
+  const session = textureEditSession;
+  if (!session) return;
+  const group = state.groups.find((entry) => entry.slots.some((slot) => slot.path === session.slotPath));
+  const slot = group?.slots.find((entry) => entry.path === session.slotPath);
+  const target = slot?.sources.find((source) => source.id === session.targetId);
+  const source = slot?.sources.find((source) => source.id === session.sourceId);
+  const draft = state.textureEdits[session.slotPath];
+  const body = $("textureEditBody");
+  body.classList.toggle("white-bg", session.whiteBg);
+  const previous = scrollState || captureTextureEditScroll();
+  const previousBodyScroll = previous.body;
+  const previousScroll = previous.items;
+  if (!slot || !target || !source) {
+    body.innerHTML = `<div class="texture-edit-loading">${escapeHtml(t("textureedit.needTarget"))}</div>`;
+    return;
+  }
+  const targetOptions = textureEditTargetSources(slot).map((item) =>
+    `<option value="${escapeHtml(item.id)}" ${item.id === session.targetId ? "selected" : ""}>${escapeHtml(displaySourceLabel(item))}</option>`
+  ).join("");
+  const sourceOptions = slot.sources.map((item) =>
+    `<option value="${escapeHtml(item.id)}" ${item.id === session.sourceId ? "selected" : ""}>${escapeHtml(displaySourceLabel(item))}</option>`
+  ).join("");
+  const targetRegions = session.regions.map((region, index) =>
+    textureRegionMarkup(region, index, session.targetWidth, session.targetHeight)
+  ).join("");
+  const sourceRegions = session.regions.map((region, index) =>
+    textureRegionMarkup(region, index, session.sourceWidth, session.sourceHeight, true)
+  ).join("");
+  const targetCanvasStyle = session.zoom ? `width:${Math.round(session.targetWidth * session.zoom)}px;height:${Math.round(session.targetHeight * session.zoom)}px;max-width:none;` : "";
+  const sourceCanvasStyle = session.zoom ? `width:${Math.round(session.sourceWidth * session.zoom)}px;height:${Math.round(session.sourceHeight * session.zoom)}px;max-width:none;` : "";
+  const zoomImageStyle = session.zoom ? "width:100%;height:100%;max-width:none;max-height:none;" : "";
+  const regionList = session.regions.length
+    ? session.regions.map((region, index) => `<span class="texture-region-chip"><b>${index + 1}</b> ${escapeHtml(t("textureedit.region", { x: region.x, y: region.y, w: region.width, h: region.height }))}<button type="button" data-texture-remove-region="${index}">×</button></span>`).join("")
+    : `<span class="hash">${escapeHtml(t("textureedit.empty"))}</span>`;
+  const pending = (draft?.operations || []).map((operation, index) => {
+    const operationSource = slot.sources.find((item) => item.id === operation.source_id);
+    return `<div class="texture-edit-operation">
+      <span>${escapeHtml(t("textureedit.pendingOperation", { source: displaySourceLabel(operationSource), n: (operation.regions || []).length }))}${operation.invert ? ` · ${escapeHtml(t("textureedit.inverseShort"))}` : ""}</span>
+      <span class="texture-edit-op-actions"><button type="button" data-texture-edit-operation="${index}">${escapeHtml(t("textureedit.editOperation"))}</button><button type="button" data-texture-remove-operation="${index}">${escapeHtml(t("textureedit.removeOperation"))}</button></span>
+    </div>`;
+  }).join("");
+  body.innerHTML = `
+    <div class="texture-edit-toolbar">
+      <label>${escapeHtml(t("textureedit.target"))}<select data-texture-target>${targetOptions}</select></label>
+      <label>${escapeHtml(t("textureedit.source"))}<select data-texture-source>${sourceOptions}</select></label>
+      <label>${escapeHtml(t("textureedit.modeLabel"))}<select data-texture-mode>
+        <option value="replace" ${session.mode === "replace" ? "selected" : ""}>${escapeHtml(t("textureedit.replace"))}</option>
+        <option value="opaque" ${session.mode === "opaque" ? "selected" : ""}>${escapeHtml(t("textureedit.opaque"))}</option>
+      </select></label>
+      <label class="check"><input type="checkbox" data-texture-invert ${session.invert ? "checked" : ""}> ${escapeHtml(t("textureedit.invert"))}</label>
+      <label class="check"><input type="checkbox" data-texture-sync-scroll ${session.syncScroll ? "checked" : ""}> ${escapeHtml(t("textureedit.syncScroll"))}</label>
+      <div class="texture-edit-zoom">
+        <button type="button" data-texture-zoom="out" title="${escapeHtml(t("modal.zoomOut"))}">−</button>
+        <button type="button" data-texture-zoom="in" title="${escapeHtml(t("modal.zoomIn"))}">+</button>
+        <button type="button" data-texture-zoom="fit">${escapeHtml(t("modal.fit"))}</button>
+        <button type="button" data-texture-zoom="actual">1:1</button>
+        <button type="button" data-texture-white-bg class="${session.whiteBg ? "active" : ""}">${escapeHtml(t("modal.whiteBg"))}</button>
+      </div>
+    </div>
+    <div class="texture-edit-hint">${escapeHtml(t("textureedit.drawHint"))}</div>
+    ${session.loading ? `<div class="texture-edit-loading">${escapeHtml(t("textureedit.loading"))}</div>` : session.error ? `<div class="texture-edit-error">${escapeHtml(session.error)}</div>` : `
+      <div class="texture-edit-grid">
+        <div class="texture-edit-panel">
+          <div class="texture-edit-panel-title">${escapeHtml(t("textureedit.targetImage"))} · ${escapeHtml(displaySourceLabel(target))}<button type="button" class="texture-edit-view" data-texture-view="target">${escapeHtml(t("textureedit.viewLarge"))}</button></div>
+          <div class="texture-edit-scroll" data-texture-scroll="target">
+            <div class="texture-edit-image-wrap" style="${targetCanvasStyle}">
+              <img class="texture-edit-image" style="${zoomImageStyle}" src="${escapeHtml(session.targetUrl)}" draggable="false" alt="">
+              <div class="texture-edit-overlay" data-texture-stage="target">${targetRegions}</div>
+            </div>
+          </div>
+        </div>
+        <div class="texture-edit-panel">
+          <div class="texture-edit-panel-title">${escapeHtml(t("textureedit.sourceImage"))} · ${escapeHtml(displaySourceLabel(source))}<button type="button" class="texture-edit-view" data-texture-view="source">${escapeHtml(t("textureedit.viewLarge"))}</button></div>
+          <div class="texture-edit-scroll" data-texture-scroll="source">
+            <div class="texture-edit-image-wrap" style="${sourceCanvasStyle}">
+              <img class="texture-edit-image" style="${zoomImageStyle}" src="${escapeHtml(session.sourceUrl)}" draggable="false" alt="">
+              <div class="texture-edit-overlay" data-texture-stage="source">${sourceRegions}</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `}
+    <div class="texture-edit-section">
+      <div class="texture-edit-section-title">${escapeHtml(t("textureedit.regions"))}</div>
+      <div class="texture-edit-region-list">${regionList}</div>
+    </div>
+    <div class="texture-edit-section">
+      <div class="texture-edit-section-title">${escapeHtml(t("textureedit.pending"))}</div>
+      ${pending || `<div class="hash">${escapeHtml(t("textureedit.emptyDraft"))}</div>`}
+    </div>
+    <div class="texture-edit-actions">
+      <button type="button" class="primary" data-texture-save>${escapeHtml(session.editingIndex != null ? t("textureedit.update") : t("textureedit.save"))}</button>
+      ${session.editingIndex != null ? `<button type="button" data-texture-cancel-edit>${escapeHtml(t("textureedit.cancelEdit"))}</button>` : ""}
+      <button type="button" class="danger" data-texture-clear-draft>${escapeHtml(t("textureedit.clearDraft"))}</button>
+    </div>
+    <div class="texture-edit-hint">${escapeHtml(t("textureedit.pendingHint"))}</div>
+  `;
+  body.scrollTop = previousBodyScroll;
+  body.querySelectorAll("[data-texture-scroll]").forEach((element) => {
+    const saved = previousScroll[element.dataset.textureScroll];
+    if (saved) {
+      element.scrollLeft = saved[0];
+      element.scrollTop = saved[1];
+    }
+  });
+  bindTextureEditControls();
+}
+
+function bindTextureEditControls() {
+  const session = textureEditSession;
+  if (!session) return;
+  const body = $("textureEditBody");
+  if (!body.dataset.textureEditDelegation) {
+    body.dataset.textureEditDelegation = "1";
+    body.addEventListener("click", (event) => {
+      const editOperationButton = event.target.closest("[data-texture-edit-operation]");
+      if (editOperationButton) {
+        event.preventDefault();
+        beginTextureEditOperation(Number(editOperationButton.dataset.textureEditOperation));
+      }
+    });
+  }
+  const targetSelect = body.querySelector("[data-texture-target]");
+  if (targetSelect) targetSelect.addEventListener("change", () => {
+    session.targetId = targetSelect.value;
+    session.regions = [];
+    session.drawing = null;
+    loadTextureEditImages();
+  });
+  const sourceSelect = body.querySelector("[data-texture-source]");
+  if (sourceSelect) sourceSelect.addEventListener("change", () => {
+    session.sourceId = sourceSelect.value;
+    session.regions = [];
+    session.drawing = null;
+    loadTextureEditImages();
+  });
+  const modeSelect = body.querySelector("[data-texture-mode]");
+  if (modeSelect) modeSelect.addEventListener("change", () => { session.mode = modeSelect.value; });
+  const invertCheckbox = body.querySelector("[data-texture-invert]");
+  if (invertCheckbox) invertCheckbox.addEventListener("change", () => { session.invert = invertCheckbox.checked; });
+  body.querySelectorAll("[data-texture-zoom]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const action = button.dataset.textureZoom;
+      if (action === "fit") session.zoom = 0;
+      else if (action === "actual") session.zoom = 1;
+      else if (action === "in") session.zoom = Math.min(8, session.zoom ? session.zoom * 2 : 1);
+      else if (action === "out") session.zoom = Math.max(0.25, session.zoom ? session.zoom / 2 : 0.5);
+      renderTextureEdit();
+    });
+  });
+  body.querySelectorAll("[data-texture-view]").forEach((button) => {
+    button.addEventListener("click", () => {
+      openImageModal(button.dataset.textureView === "target" ? session.targetUrl : session.sourceUrl);
+    });
+  });
+  body.querySelectorAll("[data-texture-remove-region]").forEach((button) => {
+    button.addEventListener("click", () => {
+      session.regions.splice(Number(button.dataset.textureRemoveRegion), 1);
+      renderTextureEdit();
+    });
+  });
+  body.querySelectorAll("[data-texture-remove-operation]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const edit = state.textureEdits[session.slotPath];
+      if (!edit) return;
+      const removedIndex = Number(button.dataset.textureRemoveOperation);
+      edit.operations.splice(removedIndex, 1);
+      if (session.editingIndex === removedIndex) {
+        session.editingIndex = null;
+        session.regions = [];
+      } else if (session.editingIndex != null && removedIndex < session.editingIndex) {
+        session.editingIndex -= 1;
+      }
+      if (!edit.operations.length) delete state.textureEdits[session.slotPath];
+      saveState();
+      renderTextureEdit();
+      refreshVisibleGroup();
+    });
+  });
+  const saveButton = body.querySelector("[data-texture-save]");
+  if (saveButton) saveButton.addEventListener("click", saveTextureEditOperation);
+  const clearButton = body.querySelector("[data-texture-clear-draft]");
+  if (clearButton) clearButton.addEventListener("click", clearTextureEditDraft);
+  const cancelEditButton = body.querySelector("[data-texture-cancel-edit]");
+  if (cancelEditButton) cancelEditButton.addEventListener("click", () => {
+    session.editingIndex = null;
+    session.regions = [];
+    session.invert = false;
+    session.mode = "replace";
+    renderTextureEdit();
+  });
+  const whiteBgButton = body.querySelector("[data-texture-white-bg]");
+  if (whiteBgButton) whiteBgButton.addEventListener("click", () => {
+    session.whiteBg = !session.whiteBg;
+    body.classList.toggle("white-bg", session.whiteBg);
+    whiteBgButton.classList.toggle("active", session.whiteBg);
+  });
+  const syncScrollCheckbox = body.querySelector("[data-texture-sync-scroll]");
+  if (syncScrollCheckbox) syncScrollCheckbox.addEventListener("change", () => {
+    session.syncScroll = syncScrollCheckbox.checked;
+    if (session.syncScroll) {
+      const target = body.querySelector('[data-texture-scroll="target"]');
+      const source = body.querySelector('[data-texture-scroll="source"]');
+      if (target && source) syncTextureScroll(target, source);
+    }
+  });
+  bindTextureEditDrawing();
+}
+
+function syncTextureScroll(from, to) {
+  const session = textureEditSession;
+  if (!session || !session.syncScroll || session.syncingScroll) return;
+  session.syncingScroll = true;
+  const ratioX = from.scrollWidth ? to.scrollWidth / from.scrollWidth : 1;
+  const ratioY = from.scrollHeight ? to.scrollHeight / from.scrollHeight : 1;
+  to.scrollLeft = from.scrollLeft * ratioX;
+  to.scrollTop = from.scrollTop * ratioY;
+  requestAnimationFrame(() => { session.syncingScroll = false; });
+}
+
+function bindTextureEditDrawing() {
+  const session = textureEditSession;
+  if (!session) return;
+  const body = $("textureEditBody");
+  const updateRegionElements = (index) => {
+    const region = session.regions[index];
+    if (!region) return;
+    body.querySelectorAll(`[data-texture-region-index="${index}"]`).forEach((element) => {
+      const isSource = element.classList.contains("source-region");
+      element.style.cssText = textureRegionStyle(
+        region,
+        isSource ? session.sourceWidth : session.targetWidth,
+        isSource ? session.sourceHeight : session.targetHeight,
+      );
+    });
+  };
+  const bindStage = (overlay, stageWidth, stageHeight) => {
+    if (!overlay || !stageWidth || !stageHeight) return;
+    const toPoint = (event) => {
+      const rect = overlay.getBoundingClientRect();
+      return {
+        x: Math.max(0, Math.min(stageWidth, Math.round((event.clientX - rect.left) / rect.width * stageWidth))),
+        y: Math.max(0, Math.min(stageHeight, Math.round((event.clientY - rect.top) / rect.height * stageHeight))),
+      };
+    };
+    const hitRegion = (point) => {
+      for (let index = session.regions.length - 1; index >= 0; index -= 1) {
+        const region = session.regions[index];
+        if (point.x >= region.x && point.x <= region.x + region.width && point.y >= region.y && point.y <= region.y + region.height) {
+          return index;
+        }
+      }
+      return -1;
+    };
+    const hitHandle = (point) => {
+      const rect = overlay.getBoundingClientRect();
+      const toleranceX = Math.max(3, Math.round(10 / rect.width * stageWidth));
+      const toleranceY = Math.max(3, Math.round(10 / rect.height * stageHeight));
+      for (let index = session.regions.length - 1; index >= 0; index -= 1) {
+        const region = session.regions[index];
+        const corners = [
+          ["nw", region.x, region.y],
+          ["ne", region.x + region.width, region.y],
+          ["sw", region.x, region.y + region.height],
+          ["se", region.x + region.width, region.y + region.height],
+        ];
+        for (const [handle, x, y] of corners) {
+          if (Math.abs(point.x - x) <= toleranceX && Math.abs(point.y - y) <= toleranceY) {
+            return { index, handle };
+          }
+        }
+      }
+      return null;
+    };
+    const resizeCursor = (handle) => {
+      if (!handle) return "crosshair";
+      return handle === "nw" || handle === "se" ? "nwse-resize" : "nesw-resize";
+    };
+    const updatePreview = () => {
+      if (!session.drawing?.element) return;
+      const { start, current, element } = session.drawing;
+      const x = Math.min(start.x, current.x);
+      const y = Math.min(start.y, current.y);
+      const width = Math.abs(current.x - start.x);
+      const height = Math.abs(current.y - start.y);
+      element.style.cssText = textureRegionStyle({ x, y, width, height }, stageWidth, stageHeight);
+    };
+    overlay.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const point = toPoint(event);
+      const handle = hitHandle(point);
+      if (handle) {
+        session.resizing = { ...handle, start: point, original: { ...session.regions[handle.index] } };
+        overlay.setPointerCapture(event.pointerId);
+        overlay.style.cursor = resizeCursor(handle.handle);
+        return;
+      }
+      const hit = hitRegion(point);
+      if (hit >= 0) {
+        session.dragging = { index: hit, start: point, original: { ...session.regions[hit] } };
+        overlay.setPointerCapture(event.pointerId);
+        overlay.style.cursor = "move";
+        return;
+      }
+      const element = document.createElement("span");
+      element.className = "texture-region preview";
+      overlay.appendChild(element);
+      session.drawing = { start: point, current: point, element };
+      overlay.setPointerCapture(event.pointerId);
+      updatePreview();
+    });
+    overlay.addEventListener("pointermove", (event) => {
+      const point = toPoint(event);
+      if (session.resizing) {
+        const { index, handle, original } = session.resizing;
+        const region = session.regions[index];
+        let left = original.x;
+        let top = original.y;
+        let right = original.x + original.width;
+        let bottom = original.y + original.height;
+        if (handle.includes("w")) left = Math.max(0, Math.min(right - 1, point.x));
+        if (handle.includes("e")) right = Math.min(stageWidth, Math.max(left + 1, point.x));
+        if (handle.includes("n")) top = Math.max(0, Math.min(bottom - 1, point.y));
+        if (handle.includes("s")) bottom = Math.min(stageHeight, Math.max(top + 1, point.y));
+        region.x = left;
+        region.y = top;
+        region.width = right - left;
+        region.height = bottom - top;
+        updateRegionElements(index);
+        overlay.style.cursor = resizeCursor(handle);
+        return;
+      }
+      if (session.dragging) {
+        const region = session.regions[session.dragging.index];
+        const maxX = Math.max(0, stageWidth - region.width);
+        const maxY = Math.max(0, stageHeight - region.height);
+        region.x = Math.max(0, Math.min(maxX, session.dragging.original.x + point.x - session.dragging.start.x));
+        region.y = Math.max(0, Math.min(maxY, session.dragging.original.y + point.y - session.dragging.start.y));
+        updateRegionElements(session.dragging.index);
+        overlay.style.cursor = "move";
+        return;
+      }
+      if (session.drawing) {
+        session.drawing.current = point;
+        updatePreview();
+        return;
+      }
+      const handle = hitHandle(point);
+      overlay.style.cursor = handle ? resizeCursor(handle.handle) : (hitRegion(point) >= 0 ? "move" : "crosshair");
+    });
+    const finish = (event) => {
+      if (session.resizing) {
+        session.resizing = null;
+        overlay.style.cursor = "crosshair";
+        renderTextureEdit();
+        return;
+      }
+      if (session.dragging) {
+        session.dragging = null;
+        overlay.style.cursor = "crosshair";
+        renderTextureEdit();
+        return;
+      }
+      if (!session.drawing) return;
+      session.drawing.current = toPoint(event);
+      const { start, current, element } = session.drawing;
+      element.remove();
+      const x = Math.min(start.x, current.x);
+      const y = Math.min(start.y, current.y);
+      const width = Math.abs(current.x - start.x);
+      const height = Math.abs(current.y - start.y);
+      session.drawing = null;
+      if (width > 0 && height > 0) {
+        session.regions.push({ x, y, width, height, mode: session.mode });
+      }
+      renderTextureEdit();
+    };
+    overlay.addEventListener("pointerup", finish);
+    overlay.addEventListener("pointercancel", () => {
+      if (session.drawing?.element) session.drawing.element.remove();
+      session.drawing = null;
+      session.dragging = null;
+      session.resizing = null;
+      renderTextureEdit();
+    });
+  };
+  bindStage(body.querySelector('[data-texture-stage="target"]'), session.targetWidth, session.targetHeight);
+  bindStage(body.querySelector('[data-texture-stage="source"]'), session.sourceWidth, session.sourceHeight);
+  const targetScroll = body.querySelector('[data-texture-scroll="target"]');
+  const sourceScroll = body.querySelector('[data-texture-scroll="source"]');
+  if (targetScroll && sourceScroll) {
+    targetScroll.addEventListener("scroll", () => syncTextureScroll(targetScroll, sourceScroll), { passive: true });
+    sourceScroll.addEventListener("scroll", () => syncTextureScroll(sourceScroll, targetScroll), { passive: true });
+  }
+}
+
+function beginTextureEditOperation(index) {
+  const session = textureEditSession;
+  if (!session) return;
+  const draft = state.textureEdits[session.slotPath];
+  const operation = draft?.operations?.[index];
+  if (!operation) return;
+  session.editingIndex = index;
+  session.targetId = draft.target_source_id;
+  session.sourceId = operation.source_id;
+  session.mode = operation.mode || "replace";
+  session.invert = Boolean(operation.invert);
+  session.regions = (operation.regions || []).map((region) => ({ ...region }));
+  session.dragging = null;
+  session.resizing = null;
+  session.drawing = null;
+  loadTextureEditImages();
+  const body = $("textureEditBody");
+  if (body) body.scrollTop = 0;
+}
+
+function saveTextureEditOperation() {
+  const session = textureEditSession;
+  if (!session) return;
+  if (!session.regions.length) {
+    toast(t("textureedit.needRegion"), true);
+    return;
+  }
+  const group = state.groups.find((entry) => entry.slots.some((slot) => slot.path === session.slotPath));
+  const slot = group?.slots.find((entry) => entry.path === session.slotPath);
+  const target = slot?.sources.find((source) => source.id === session.targetId);
+  const source = slot?.sources.find((source) => source.id === session.sourceId);
+  if (!slot || !target || !source) return;
+  const edit = state.textureEdits[session.slotPath] || { target_source_id: target.id, operations: [] };
+  edit.target_source_id = target.id;
+  const operation = {
+    source_id: source.id,
+    mode: session.mode,
+    invert: session.invert,
+    regions: session.regions.map((region) => ({ ...region, mode: region.mode || session.mode })),
+  };
+  if (session.editingIndex != null) edit.operations[session.editingIndex] = operation;
+  else edit.operations.push(operation);
+  state.textureEdits[session.slotPath] = edit;
+  state.selections[session.slotPath] = target.id;
+  delete state.mixes[session.slotPath];
+  session.regions = [];
+  session.editingIndex = null;
+  saveState();
+  renderTextureEdit();
+  refreshVisibleGroup();
+  toast(t("textureedit.saved"));
+}
+
+function clearTextureEditDraft() {
+  const session = textureEditSession;
+  if (!session) return;
+  delete state.textureEdits[session.slotPath];
+  session.editingIndex = null;
+  session.regions = [];
+  saveState();
+  renderTextureEdit();
+  refreshVisibleGroup();
+  toast(t("textureedit.cleared"));
+}
+
 function setupAnm2Previews(container) {
   container.querySelectorAll(".anm2-preview").forEach((element) => {
     element.querySelectorAll("[data-preview-mode]").forEach((button) => {
@@ -1642,7 +2267,7 @@ function renderMixPanel(slot) {
             const sheet = (source.spritesheets || []).find((item) => item.id === activeSheet.id && item.exists);
             const selected = recipe.sheet_sources[activeSheet.id] === source.id;
             return `<button type="button" class="mix-source-card ${selected ? "selected" : ""}" data-mix-source="${escapeHtml(source.id)}" ${sheet ? "" : "disabled"}>
-              ${sheet ? `<img src="/api/image?path=${encodeURIComponent(sheet.path)}" alt="">` : `<span class="hash">${t("mix.missingSheet")}</span>`}
+              ${sheet ? `<img src="${imageUrl(sheet.path)}" alt="">` : `<span class="hash">${t("mix.missingSheet")}</span>`}
               <span class="source-title">${escapeHtml(displaySourceLabel(source))}</span>
               <span class="meta">${selected ? t("mix.currentSource") : sheet ? t("mix.assign") : t("mix.unavailable")}</span>
             </button>`;
@@ -1723,7 +2348,7 @@ function renderMixResult(slot) {
       <div class="mix-result-sheets">
         ${sheetResults.map(({ sheet, source, image }) => `
           <div class="mix-result-sheet">
-            ${image ? `<img src="/api/image?path=${encodeURIComponent(image.path)}" alt="${escapeHtml(t("mix.sheetTab", { id: sheet.id }))}">` : `<span class="hash">${t("mix.noImage")}</span>`}
+            ${image ? `<img src="${imageUrl(image.path)}" alt="${escapeHtml(t("mix.sheetTab", { id: sheet.id }))}">` : `<span class="hash">${t("mix.noImage")}</span>`}
             <b>${escapeHtml(t("mix.sheetTab", { id: sheet.id }))}</b>
             <span>${escapeHtml(source ? displaySourceLabel(source) : t("mix.notSelected"))}</span>
           </div>
@@ -1814,7 +2439,9 @@ function renderSlotPreview(group, slot) {
   const conflictLabel = slot.conflict_type ? t(`conflict.${slot.conflict_type}`) : t("source.overrides");
   const canMix = slot.path.toLowerCase().endsWith(".anm2") && slot.sources.filter((source) => (source.spritesheets || []).length).length > 1;
   const canEditAnm2 = slot.path.toLowerCase().endsWith(".anm2") && slot.sources.some((source) => !source.is_vanilla && !source.is_copy && !source.is_backup);
+  const canTexture = canTextureEdit(slot);
   const editActive = state.anm2EditSlotPath === slot.path;
+  const textureActive = state.textureEditSlotPath === slot.path;
   const mixActive = state.mixSlotPath === slot.path;
   const selectedCompatibilityIssues = slotCompatibilityIssues(slot, true).filter((issue) => issue.severity !== "info");
   const candidateCompatibilityIssues = slotCompatibilityIssues(slot, false).filter((issue) => issue.severity !== "info");
@@ -1825,7 +2452,7 @@ function renderSlotPreview(group, slot) {
   const namingReferences = slot.naming_references || [];
   return `
     <div class="slot-head">
-      <h3>${escapeHtml(slot.kind)} ${slot.same_content_only ? `<span class="badge same-content">${t("source.sameContentDup")}</span>` : `<span class="badge ${escapeHtml(slot.conflict_type || "")}">${escapeHtml(conflictLabel)}</span>`}${slot.has_copies ? `<span class="badge copy">${t("source.hasCopies")}</span>` : ""}${state.selections[slot.path] === "__mix_anm2__" ? `<span class="badge mix">${t("detail.mixed")}</span>` : ""}${state.anm2Edits[slot.path] ? `<span class="badge edit">${t("detail.pendingEdit")}</span>` : ""}${namingVariants.length ? `<span class="badge warning">${t("detail.namingVariantRisk")}</span>` : ""}</h3>
+      <h3>${escapeHtml(slot.kind)} ${slot.same_content_only ? `<span class="badge same-content">${t("source.sameContentDup")}</span>` : `<span class="badge ${escapeHtml(slot.conflict_type || "")}">${escapeHtml(conflictLabel)}</span>`}${slot.has_copies ? `<span class="badge copy">${t("source.hasCopies")}</span>` : ""}${state.selections[slot.path] === "__mix_anm2__" ? `<span class="badge mix">${t("detail.mixed")}</span>` : ""}${state.anm2Edits[slot.path] ? `<span class="badge edit">${t("detail.pendingEdit")}</span>` : ""}${state.textureEdits[slot.path] ? `<span class="badge edit">${t("detail.pendingTextureEdit")}</span>` : ""}${namingVariants.length ? `<span class="badge warning">${t("detail.namingVariantRisk")}</span>` : ""}</h3>
       <div class="slot-path">${escapeHtml(slot.path)}</div>
     </div>
     ${selectedCompatibilityIssues.length ? `<div class="compatibility-panel">
@@ -1852,6 +2479,7 @@ function renderSlotPreview(group, slot) {
     </div>` : ""}
     ${canMix ? `<div class="mix-toggle"><button type="button" data-mix-action="start" class="${mixActive ? "active" : ""}">⚠ ${mixActive ? t("compat.mixModeActive") : t("compat.mixMode")}</button><span>${t("compat.mixModeHint")}</span></div>` : ""}
     ${canEditAnm2 ? `<div class="mix-toggle edit-toggle"><button type="button" data-anm2-edit="start" class="${editActive ? "active" : ""}">⚠ ${editActive ? t("anm2edit.modeActive") : t("anm2edit.mode")}</button><span>${t("anm2edit.modeHint")}</span></div>` : ""}
+    ${canTexture ? `<div class="mix-toggle texture-edit-toggle"><button type="button" data-texture-edit="start" class="${textureActive ? "active" : ""}">⚠ ${textureActive ? t("textureedit.modeActive") : t("textureedit.mode")}</button><span>${t("textureedit.modeHint")}</span></div>` : ""}
     ${!mixActive && state.selections[slot.path] === "__mix_anm2__" ? renderMixResult(slot) : ""}
     ${mixActive ? renderMixPanel(slot) : `<div class="source-grid">${slot.sources.map((source) => sourceCard(slot, source)).join("")}</div>`}
     <div class="group-note">
@@ -1940,6 +2568,7 @@ function setGroupSources(group, mode) {
   for (const slot of group.slots) {
     delete state.mixes[slot.path];
     delete state.anm2Edits[slot.path];
+    delete state.textureEdits[slot.path];
     if (mode === "vanilla") {
       if (slot.conflict_type === "backup_only") {
         delete state.selections[slot.path];
@@ -1965,7 +2594,9 @@ function clearAllSelections() {
   state.selections = {};
   state.mixes = {};
   state.anm2Edits = {};
+  state.textureEdits = {};
   closeAnm2Edit();
+  if (textureEditSession) closeTextureEdit(false);
   saveState();
   refreshVisibleGroup();
   toast(t("toast.cleared"));
@@ -1979,6 +2610,7 @@ async function exportSelections() {
     notes: state.notes,
     mixes: state.mixes,
     anm2_edits: state.anm2Edits,
+    texture_edits: state.textureEdits,
   };
   try {
     const result = await api("/api/save_json", { method: "POST", body: JSON.stringify({ payload }) });
@@ -1995,6 +2627,7 @@ async function importSelections(file) {
     state.notes = data.notes || {};
     state.mixes = data.mixes || {};
     state.anm2Edits = data.anm2_edits || {};
+    state.textureEdits = data.texture_edits || {};
     saveState();
     refreshVisibleGroup();
     toast(t("toast.imported"));
@@ -2021,6 +2654,7 @@ async function clearAllRedundancies() {
       clear_redundancies: false,
     }, t("ops.progressClearRedundant"));
     renderStats(result.stats);
+    imageRevision += 1;
     await loadConflicts();
     toast(t("toast.redundancyDone", { count: result.manifest.processed, remaining: remainingText(result.stats) }));
   } catch (error) {
@@ -2054,6 +2688,7 @@ async function mergeSameContentSources() {
       clear_redundancies: false,
     }, t("ops.progressMerge"));
     renderStats(result.stats);
+    imageRevision += 1;
     await loadConflicts();
     toast(t("toast.mergeDone", { count: result.manifest.processed, remaining: remainingText(result.stats) }));
   } catch (error) {
@@ -2119,6 +2754,9 @@ function operationScope() {
       .filter(([path, edit]) => state.selections[path] === edit.target_source_id)
       .map(([path]) => path)
   );
+  for (const [path, edit] of Object.entries(state.textureEdits)) {
+    if (state.selections[path] === edit.target_source_id) editPaths.add(path);
+  }
   const selections = Object.fromEntries(
     Object.entries(state.selections).filter(([path]) => !onlyVisible || visiblePaths.has(path) || editPaths.has(path))
   );
@@ -2128,7 +2766,10 @@ function operationScope() {
   const anm2Edits = Object.fromEntries(
     Object.entries(state.anm2Edits).filter(([path, edit]) => selections[path] && selections[path] === edit.target_source_id)
   );
-  return { selections, mixes, anm2Edits, visiblePaths, count: Object.keys(selections).length, totalCount: Object.keys(state.selections).length };
+  const textureEdits = Object.fromEntries(
+    Object.entries(state.textureEdits).filter(([path, edit]) => selections[path] && selections[path] === edit.target_source_id)
+  );
+  return { selections, mixes, anm2Edits, textureEdits, visiblePaths, count: Object.keys(selections).length, totalCount: Object.keys(state.selections).length };
 }
 
 async function confirmOperation(action, detail) {
@@ -2141,7 +2782,7 @@ async function confirmOperation(action, detail) {
   try {
     audit = await api("/api/audit", {
       method: "POST",
-      body: JSON.stringify({ selections: scope.selections, mixes: scope.mixes, anm2_edits: scope.anm2Edits }),
+      body: JSON.stringify({ selections: scope.selections, mixes: scope.mixes, anm2_edits: scope.anm2Edits, texture_edits: scope.textureEdits }),
     });
   } catch (error) {
     toast(t("toast.auditFailed", { error: error.message }), true);
@@ -2244,6 +2885,24 @@ function pruneInvalidSelections() {
       changed += 1;
     }
   }
+
+  for (const [path, edit] of Object.entries(state.textureEdits)) {
+    const slot = slotByPath.get(path);
+    const target = slot?.sources.find((source) => source.id === edit.target_source_id);
+    if (!target || target.is_vanilla) {
+      delete state.textureEdits[path];
+      changed += 1;
+      continue;
+    }
+    edit.operations = (edit.operations || []).filter((operation) =>
+      (operation.regions || []).length
+      && slot.sources.some((source) => source.id === operation.source_id)
+    );
+    if (!edit.operations.length) {
+      delete state.textureEdits[path];
+      changed += 1;
+    }
+  }
   if (changed) saveState();
   return changed;
 }
@@ -2261,6 +2920,7 @@ async function exportMods() {
       selections: scope.selections,
       mixes: scope.mixes,
       anm2_edits: scope.anm2Edits,
+      texture_edits: scope.textureEdits,
       sync_base_to_dlc: $("syncBaseToDlc").checked,
       clear_redundancies: $("clearRedundanciesOnApply").checked,
       include_vanilla_only: $("includeVanillaOnly").checked,
@@ -2287,6 +2947,7 @@ async function applyMods() {
       selections: scope.selections,
       mixes: scope.mixes,
       anm2_edits: scope.anm2Edits,
+      texture_edits: scope.textureEdits,
       backup_dir: backupDir,
       sync_base_to_dlc: $("syncBaseToDlc").checked,
       clear_redundancies: $("clearRedundanciesOnApply").checked,
@@ -2298,6 +2959,8 @@ async function applyMods() {
     state.selections = {};
     state.mixes = {};
     state.anm2Edits = {};
+    state.textureEdits = {};
+    imageRevision += 1;
     saveState(false);
     await loadConflicts();
     const backupNote = result.manifest.backup_dir ? t("remaining.backupDir", { path: result.manifest.backup_dir }) : "";
@@ -2546,6 +3209,12 @@ $("detailPanel").addEventListener("input", (event) => {
   }
 });
 $("detailPanel").addEventListener("click", (event) => {
+  const textureButton = event.target.closest("[data-texture-edit]");
+  if (textureButton) {
+    const slotPath = state.detailOverridePath || state.activeSlotPath;
+    if (slotPath) openTextureEditMode(slotPath);
+    return;
+  }
   const editButton = event.target.closest("[data-anm2-edit]");
   if (editButton) {
     const slotPath = state.detailOverridePath || state.activeSlotPath;
@@ -2577,6 +3246,7 @@ $("detailPanel").addEventListener("click", (event) => {
       delete state.selections[slot.path];
       delete state.mixes[slot.path];
       delete state.anm2Edits[slot.path];
+      delete state.textureEdits[slot.path];
     });
     delete state.notes[group.group_key];
     saveState();
@@ -2594,11 +3264,16 @@ $("importFile").addEventListener("change", (event) => {
 });
 $("exportModsBtn").addEventListener("click", exportMods);
 $("applyModsBtn").addEventListener("click", applyMods);
+$("textureEditClose").addEventListener("click", () => closeTextureEdit());
+$("textureEditModal").addEventListener("click", (event) => {
+  if (event.target === $("textureEditModal")) closeTextureEdit();
+});
 $("anm2EditClose").addEventListener("click", closeAnm2Edit);
 $("anm2EditModal").addEventListener("click", (event) => {
   if (event.target === $("anm2EditModal")) closeAnm2Edit();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !$("anm2EditModal").classList.contains("hidden")) closeAnm2Edit();
+  if (event.key === "Escape" && !$("textureEditModal").classList.contains("hidden")) closeTextureEdit();
+  else if (event.key === "Escape" && !$("anm2EditModal").classList.contains("hidden")) closeAnm2Edit();
 });
 init();

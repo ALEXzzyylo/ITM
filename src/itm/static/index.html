@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ITM</title>
-  <link rel="stylesheet" href="/static/style.css?v=44">
+  <link rel="stylesheet" href="/static/style.css?v=45">
 </head>
 <body>
   <details class="panel setup-panel" open>
@@ -153,6 +153,15 @@
       <div id="anm2EditBody"></div>
     </div>
   </div>
+  <div id="textureEditModal" class="anm2-edit-modal hidden" role="dialog" aria-modal="true">
+    <div class="anm2-edit-window texture-edit-window">
+      <div class="anm2-edit-head">
+        <h3 data-i18n="textureedit.title">贴图区域编辑</h3>
+        <button type="button" id="textureEditClose" class="modal-close" data-i18n-aria-label="modal.close" aria-label="关闭">×</button>
+      </div>
+      <div id="textureEditBody"></div>
+    </div>
+  </div>
   <div id="imageModal" class="image-modal hidden">
     <div class="modal-toolbar">
       <button id="zoomOut" data-i18n="modal.zoomOut" data-i18n-title="modal.zoomOut" title="缩小">−</button>
@@ -167,6 +176,6 @@
   </div>
   <div id="toast" class="toast hidden"></div>
   <script src="/static/i18n.js?v=1"></script>
-  <script src="/static/app.js?v=44"></script>
+  <script src="/static/app.js?v=45"></script>
 </body>
 </html>

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -11,7 +12,9 @@ from typing import Callable
 
 from .anm2_edit import apply_anm2_edit
 from .i18n import tr
+from .models import Slot
 from .scanner import ScanResult, canonical_logical_path, find_gfx_root, logical_path
+from .texture_edit import apply_texture_edit
 
 ProgressCallback = Callable[[str, int, int], None]
 
@@ -54,15 +57,18 @@ def _apply_selections(
     clear_copies: bool = False,
     mixes: dict | None = None,
     anm2_edits: dict | None = None,
+    texture_edits: dict | None = None,
 ) -> dict:
     removed = []
     copied = []
     mirrored = []
     mixed = []
     edited = []
+    texture_edited = []
     stale_sources = []
     mixes = mixes or {}
     anm2_edits = anm2_edits or {}
+    texture_edits = texture_edits or {}
     file_index = defaultdict(list)
 
     def index_file(mod_name: str, file: Path):
@@ -84,6 +90,23 @@ def _apply_selections(
     for mod_name, file in _iter_mod_files(target_dir):
         index_file(mod_name, file)
 
+    texture_temp = tempfile.TemporaryDirectory() if texture_edits else None
+    texture_source_files: dict[tuple[str, str], Path] = {}
+    texture_source_copies: dict[tuple[str, str], Path] = {}
+    if texture_temp:
+        for logical, edit in texture_edits.items():
+            slot = scan_result.slots_by_path.get(logical)
+            for operation in edit.get("operations", []):
+                source_id = str(operation.get("source_id", ""))
+                source = next((item for item in (slot or {}).get("sources", []) if item["id"] == source_id), None)
+                if source and source.get("file"):
+                    texture_source_files[(logical, source_id)] = Path(source["file"])
+        for index, ((logical, source_id), source_file) in enumerate(texture_source_files.items()):
+            suffix = source_file.suffix.lower() or ".png"
+            copy_path = Path(texture_temp.name) / f"texture_source_{index}{suffix}"
+            shutil.copy2(source_file, copy_path)
+            texture_source_copies[(logical, source_id)] = copy_path
+
     def remove_logical(logical: str, keep_path: Path | None = None, include_copies: bool = False):
         for _, file, rel in list(file_index.get(logical, [])):
             if not include_copies and canonical_logical_path(rel) != rel:
@@ -101,7 +124,7 @@ def _apply_selections(
                 removed.append(str(file.relative_to(target_dir)))
                 unindex_file(file)
 
-    def copy_source(source_file: Path, original_rel: str, logical: str, mod_name: str, slot: dict):
+    def copy_source(source_file: Path, original_rel: str, logical: str, mod_name: str, slot: Slot):
         prefix = original_rel.split("/", 1)[0]
         dest = target_dir / mod_name / (prefix + "/" + logical)
         if dest.resolve() == source_file.resolve():
@@ -122,7 +145,7 @@ def _apply_selections(
             mirrored.append(str(alt_dest.relative_to(target_dir)))
             index_file(mod_name, alt_dest)
 
-    def write_anm2_mix(base_source: dict, recipe: dict, logical: str, slot: dict):
+    def write_anm2_mix(base_source: dict, recipe: dict, logical: str, slot: Slot):
         if base_source.get("is_vanilla") or base_source.get("is_copy"):
             raise RuntimeError(tr("backend.error.mixBaseMustBeMod"))
         mod_name = base_source.get("target_mod", base_source["mods"][0])
@@ -245,12 +268,42 @@ def _apply_selections(
         apply_anm2_edit(dest, edit, sheet_copier=copy_sheet)
         edited.append(str(dest.relative_to(target_dir)))
 
+    for logical, edit in texture_edits.items():
+        slot = scan_result.slots_by_path.get(logical)
+        target_id = edit.get("target_source_id", "")
+        target_source = next((item for item in (slot or {}).get("sources", []) if item["id"] == target_id), None)
+        if (
+            not target_source
+            or target_source.get("is_vanilla")
+            or selections.get(logical) != target_id
+        ):
+            stale_sources.append({"path": logical, "source_id": target_id, "reason": "texture"})
+            continue
+        mod_name = target_source.get("target_mod", target_source["mods"][0])
+        original_rel = target_source.get("target_rel", target_source["original_rel"])
+        prefix = original_rel.split("/", 1)[0]
+        dest = target_dir / mod_name / (prefix + "/" + logical)
+        if not dest.exists():
+            stale_sources.append({"path": logical, "source_id": target_id, "reason": "texture"})
+            continue
+        source_files = {
+            source_id: texture_source_copies[(logical, source_id)]
+            for operation in edit.get("operations", [])
+            for source_id in [str(operation.get("source_id", ""))]
+            if (logical, source_id) in texture_source_copies
+        }
+        apply_texture_edit(dest, edit, source_files)
+        texture_edited.append(str(dest.relative_to(target_dir)))
+    if texture_temp:
+        texture_temp.cleanup()
+
     return {
         "copied": copied,
         "mirrored": mirrored,
         "removed": removed,
         "mixed": mixed,
         "anm2_edited": edited,
+        "texture_edited": texture_edited,
         "stale_sources": stale_sources,
         "processed": len(selected) - len(stale_sources),
         "unselected": max(0, len(scan_result.slots_by_path) - len(selected)),
@@ -267,12 +320,13 @@ def export_cleaned_mods(
     clear_copies: bool = False,
     mixes: dict | None = None,
     anm2_edits: dict | None = None,
+    texture_edits: dict | None = None,
 ) -> dict:
     if output_dir.exists():
         raise RuntimeError(tr("backend.error.outputExists", path=output_dir))
     output_dir.parent.mkdir(parents=True, exist_ok=True)
     _copy_tree(mods_dir, output_dir, "copy", progress_callback)
-    result = _apply_selections(mods_dir, output_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes, anm2_edits)
+    result = _apply_selections(mods_dir, output_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes, anm2_edits, texture_edits)
     manifest = {
         "source_mods": str(mods_dir),
         "output_mods": str(output_dir),
@@ -296,13 +350,14 @@ def apply_cleaned_mods(
     clear_copies: bool = False,
     mixes: dict | None = None,
     anm2_edits: dict | None = None,
+    texture_edits: dict | None = None,
 ) -> dict:
     if backup_dir:
         if backup_dir.exists():
             raise RuntimeError(tr("backend.error.backupExists", path=backup_dir))
         backup_dir.parent.mkdir(parents=True, exist_ok=True)
         _copy_tree(mods_dir, backup_dir, "backup", progress_callback)
-    result = _apply_selections(mods_dir, mods_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes, anm2_edits)
+    result = _apply_selections(mods_dir, mods_dir, scan_result, selections, sync_base_to_dlc, progress_callback, clear_copies, mixes, anm2_edits, texture_edits)
     return {
         "source_mods": str(mods_dir),
         "backup_dir": str(backup_dir) if backup_dir else "",
