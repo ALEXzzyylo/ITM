@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -13,11 +14,14 @@ _tables: dict[str, dict] = {}
 
 
 def _builtin_dir() -> Path:
-    candidates = [Path(__file__).resolve().parent / "static" / "locales"]
+    configured = os.environ.get("ITM_LOCALES_DIR")
+    candidates = [Path(configured)] if configured else [Path(__file__).resolve().parent / "locales"]
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "locales")
     bundle = getattr(sys, "_MEIPASS", None)
     if bundle:
-        candidates.append(Path(bundle) / "itm" / "static" / "locales")
-        candidates.append(Path(bundle) / "static" / "locales")
+        candidates.append(Path(bundle) / "itm" / "locales")
+        candidates.append(Path(bundle) / "locales")
     for candidate in candidates:
         if candidate.exists():
             return candidate
@@ -25,6 +29,9 @@ def _builtin_dir() -> Path:
 
 
 def external_locales_dir() -> Path:
+    configured = os.environ.get("ITM_LOCALES_DIR")
+    if configured:
+        return Path(configured)
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent / "locales"
     return Path(__file__).resolve().parents[2] / "locales"

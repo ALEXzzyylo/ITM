@@ -1,12 +1,12 @@
 # ITM 本地 API 与 UI 对接契约
 
-本文档描述 ITM 当前版本（`0.3.0 Beta 1` 源码）的前端可用接口。目标是让新的 UI 可以独立开发，通过 HTTP JSON 与现有后端对接，不需要复用旧 `app.js`。
+本文档描述 ITM 当前版本（`1.0.0`）的 Electron/React 前端可用接口。前端通过 HTTP JSON 与 Python 后端对接；窗口和原生文件对话框由 Electron 提供。
 
 ## 1. 基本约定
 
 - 本地 HTTP 服务，默认地址：`http://127.0.0.1:8765`。
 - 除图片等二进制响应外，请求和响应均为 UTF-8 JSON。
-- 当前没有鉴权、CORS 和 API 版本号；推荐新 UI 与后端同源部署。
+- 当前没有鉴权、CORS 和 API 版本号；桌面版由 Electron 启动并使用同源页面。
 - 所有路径均为绝对路径。查询参数中的路径必须使用 `encodeURIComponent`。
 - 逻辑路径（`gfx/...`）区分大小写；Windows 磁盘路径不区分大小写。
 - 后端负责扫描、文件读写、依赖检查和应用/导出；UI 负责展示、搜索、筛选、导航和本地交互状态。
@@ -36,6 +36,7 @@
 | GET | `/api/locales` | 语言列表 |
 | GET | `/api/locale` | 语言包 |
 | POST | `/api/choose_folder` | 原生选目录（可选） |
+| POST | `/api/choose_file` | 原生选文件（可选） |
 | POST | `/api/save_json` | 原生保存 JSON（可选） |
 
 ## 2. 通用数据对象
@@ -46,7 +47,7 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `version` | string | 程序版本，例如 `0.3.0b1` |
+| `version` | string | 程序版本，例如 `1.0.0` |
 | `mods_dir` | string | 当前 Mods 目录 |
 | `game_dir` | string | 游戏根目录 |
 | `vanilla_dir` | string | 原版资源目录或解压目录 |
@@ -537,11 +538,11 @@ clearRedundanciesOnApply
 backupEnabled
 ```
 
-这些 key 是旧 UI 的约定；新 UI 可以继续使用，也可以自行管理本地设置，只需在扫描/应用请求中提交对应布尔值。
+桌面 UI 使用上述 camelCase key 保存界面选项；扫描/应用请求中的布尔值来自这些选项。
 
 ### 3.10 `GET /api/image?path=<absolute_path>`
 
-返回图片文件。只允许 Mods、游戏目录、原版资源、备份对比目录和程序 `data/` 下的路径；越界返回 403，不存在返回 404。适合 `<img src>` 直接使用。
+返回图片文件。只允许 Mods、游戏目录、原版资源、备份对比目录和 `ITM_DATA_DIR` 下的路径；越界返回 403，不存在返回 404。适合 `<img src>` 直接使用。
 
 ### 3.11 `GET /api/anm2?path=<absolute_path>`
 
@@ -592,21 +593,24 @@ backupEnabled
 }
 ```
 
-`/api/locale?lang=zh-CN` 返回合并后的普通 JSON 语言包；缺少 key 时旧 UI 会回退到英语。新 UI 可以直接使用这套 key，也可以只使用语言列表。
+`/api/locale?lang=zh-CN` 返回合并后的普通 JSON 语言包；缺少 key 时回退到英语。当前 UI 用这套 key 做 DOM 级文案映射。
 
 ### 3.13 可选的原生对话框接口
 
-这两个接口是为当前桌面 UI 提供的便利接口，新 UI 可以忽略：
+桌面版优先通过 Electron preload 调用原生对话框；这些 HTTP 接口用于普通浏览器回退：
 
 - `POST /api/choose_folder`：`{"title": "..."}`，返回 `{"path": "..."}`。
+- `POST /api/choose_file`：`{"title": "...", "extensions": ["zip"]}`，返回 `{"path": "..."}`。
 - `POST /api/save_json`：`{"payload": {...}}`，打开原生保存对话框，返回 `{"path": "..."}` 或 `{"cancelled": true}`。
 
 ### 3.14 静态资源
 
-- `GET /`：当前 `index.html`。
-- `GET /static/*`：当前静态文件。
+- `GET /`：当前 React 前端的 `index.html`。
+- `GET /assets/*`：Vite 构建出的 JS/CSS/字体等资源。
+- `GET /favicon.svg`：前端图标。
+- `GET /static/*`：兼容旧静态路径。
 
-新 UI 如果替换 `src/itm/static/`，保持 `/` 和 `/static/` 的行为即可；如果使用独立开发服务器，建议反向代理 `/api` 到 ITM，避免跨域。
+前端构建产物会写入 `src/itm/static/`；后端保持 `/`、`/assets/` 和 `/static/` 的行为。独立开发服务器会把 `/api` 反向代理到 ITM，避免跨域。
 
 ## 4. 推荐对接流程
 
@@ -630,17 +634,17 @@ backupEnabled
 - 选择确认、批量选择、清空和自动下一个。
 - 语言切换和文案渲染。
 
-后端不会因为 UI 重新设计而改变磁盘工作方式；新 UI 只需要遵循本契约的数据字段和任务流程。
+后端按本契约的数据字段和任务流程工作；Electron 外壳只负责窗口、原生对话框与数据目录定位。
 
 ## 6. 持久化与缓存
 
-后端在程序 `data/` 目录维护：
+后端在 `ITM_DATA_DIR` 中维护；Electron 开发模式使用 `dist/.private/dev-data/`，便携版使用与 `ITM.exe` 同级的 `data/`：
 
 - 路径、备份、语言和界面选项配置。
 - 扫描缓存和文件签名/ANM2 解析缓存。
 - 未应用的选择、备注、混搭和 ANM2 编辑草稿。
 
-UI 不需要直接读写这些文件；通过 `/api/status`、`/api/selections` 和 `/api/config` 交互即可。删除 `data/` 会丢失缓存和草稿，但不会修改 Mods 目录。
+UI 不需要直接读写这些文件；通过 `/api/status`、`/api/selections` 和 `/api/config` 交互即可。删除该数据目录会丢失缓存和草稿，但不会修改 Mods 目录。
 
 ---
 
@@ -651,3 +655,26 @@ UI 不需要直接读写这些文件；通过 `/api/status`、`/api/selections` 
 - `source.id` 只在当前扫描/来源集合内有意义；扫描后应清理已失效的选择。
 - `anm2_profile`、`structure_diff` 和 `dependency_issues` 的结构属于内部诊断数据，普通 UI 可以只展示摘要。
 - 当前 API 没有正式的版本协商；对接前请以 `GET /api/status` 的 `version` 和本文档为准。
+
+---
+
+## 8. Electron 桌面外壳
+
+桌面版使用 Electron，Python 后端只提供 HTTP API 和静态 UI。窗口相关：
+
+- Electron BrowserWindow 使用无边框窗口；最小化、最大化/还原和关闭由 React 顶栏中的自绘按钮提供，因此设置、图片预览和弹窗可以正常覆盖这些按钮。
+- 顶栏通过 CSS `app-region: drag` 拖动，交互元素和窗口按钮使用 `no-drag`。
+- Electron preload 暴露 `window.itm`：`windowControl(action)` 控制窗口，`chooseFolder(title, extensions)` 和 `saveJson(payload)` 调用主进程原生对话框。业务数据仍走本文的 HTTP API。
+- 桌面版不再调用后端 `tkinter` 目录/保存对话框；HTTP 路由只作为普通浏览器回退。
+- 便携版数据目录为 `dist/selfuse/data/`，由 Electron 通过 `ITM_DATA_DIR` 传给后端；重新打包会保留该目录，发布复制会排除它。
+- Electron 的 `userData`、`sessionData`、日志和崩溃转储分别重定向到 `dist/selfuse/data/` 下的 `electron/`、`logs/` 和 `crash-dumps/`。
+- UI 和语言包分别通过 `ITM_STATIC_DIR`、`ITM_LOCALES_DIR` 传给 Python 后端；原版资源路径始终来自用户配置。
+- Python 入口没有第二套桌面窗口框架；源码和发布版都由 Electron 创建窗口。
+
+## 9. 界面语言
+
+- 语言偏好仍由 `/api/status` 的 `language` 和 `/api/config` 的 `language` 管理；`""` 表示跟随系统。
+- 当前 UI 使用临时 DOM 级翻译层：内置英文映射配合语言包的 `_ui` 对象。固定语言代码 `local` 读取 `resources/locales/local.json`，缺失 key 逐项回退到英文。
+- `local.example.json` 中的文件名包含点号，会被语言代码校验忽略，不会出现在 `/api/locales` 的可用语言列表中。
+- 标记了 `data-i18n-skip` 的用户内容（分组名、来源名）不翻译；输入框只翻译 `placeholder/title/aria-label`，不修改用户输入。
+- 这个方案用于 1.0.0 的用户本地化；后续需要重构为稳定的 key 化前端翻译。

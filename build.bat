@@ -1,10 +1,31 @@
 @echo off
+setlocal
+cd /d "%~dp0"
+
 set "PYTHON=python"
 if exist ".venv\Scripts\python.exe" set "PYTHON=.venv\Scripts\python.exe"
-%PYTHON% -m pip install -e .[dev]
-%PYTHON% -m PyInstaller --noconfirm --clean --onefile --windowed --name ITM --icon icon.ico --add-data "src/itm/static;itm/static" --distpath dist/selfuse --workpath build/ITM_selfuse itm_entry.py
-copy /Y icon.ico dist\selfuse\ITM.ico >nul
-if not exist dist\selfuse\ITM_vanilla_resources.zip if exist dist\release\ITM_vanilla_resources.zip copy /Y dist\release\ITM_vanilla_resources.zip dist\selfuse\ITM_vanilla_resources.zip >nul
-if exist dist\selfuse\locales rmdir /S /Q dist\selfuse\locales
-xcopy /E /I /Y src\itm\static\locales dist\selfuse\locales >nul
-echo Self-use build: dist\selfuse\ITM.exe
+%PYTHON% -c "import sys" >nul 2>nul
+if errorlevel 1 set "PYTHON=python"
+
+if not exist "frontend\node_modules" call npm --prefix frontend install
+if not exist "desktop\node_modules" call npm --prefix desktop install
+call npm --prefix frontend run build
+if errorlevel 1 exit /b 1
+
+if exist "dist\backend_build" rmdir /S /Q "dist\backend_build"
+if exist "dist\backend" rmdir /S /Q "dist\backend"
+mkdir "build\backend" >nul 2>nul
+%PYTHON% -m PyInstaller --noconfirm --clean --onedir --console --name ITM --icon "%CD%\icon.ico" --collect-submodules itm --distpath dist/backend_build --workpath build/backend --specpath build/backend itm_entry.py
+if errorlevel 1 exit /b 1
+
+mkdir "dist\backend" >nul 2>nul
+copy /Y "dist\backend_build\ITM\ITM.exe" "dist\backend\itm-backend.exe" >nul
+xcopy /E /I /Y "dist\backend_build\ITM\_internal" "dist\backend\_internal" >nul
+rmdir /S /Q "dist\backend_build"
+
+node desktop\package-portable.cjs
+if errorlevel 1 exit /b 1
+%PYTHON% desktop\patch-exe.py "dist\selfuse\ITM.exe" "icon.ico"
+if errorlevel 1 exit /b 1
+rmdir /S /Q "dist\backend"
+echo Desktop build complete: dist\selfuse\ITM.exe

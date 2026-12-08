@@ -1,0 +1,15 @@
+{
+  "name": "itm-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "ITM Electron desktop shell",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "npm --prefix ../frontend run build && electron .",
+    "portable": "node package-portable.cjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}

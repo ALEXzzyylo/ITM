@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.impeccable/
+preview/
+shots/
+.taste-skill/
+*.local
+*.tsbuildinfo

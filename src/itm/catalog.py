@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -248,6 +249,35 @@ class VanillaCatalog:
         with self.lock:
             return self.conn.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
 
+    def rebase_paths(self, old_root: Path, new_root: Path):
+        old = os.path.abspath(os.fspath(old_root))
+        new = os.path.abspath(os.fspath(new_root))
+        old_folded = os.path.normcase(old)
+        updates = []
+        with self.lock:
+            rows = self.conn.execute("SELECT path, abs_path FROM assets").fetchall()
+            for row in rows:
+                absolute = row["abs_path"]
+                folded = os.path.normcase(absolute)
+                if folded == old_folded or folded.startswith(old_folded + os.sep):
+                    updates.append((new + absolute[len(old):], row["path"]))
+            if updates:
+                self.conn.executemany("UPDATE assets SET abs_path = ? WHERE path = ?", updates)
+                self.conn.commit()
+
+    def rebase_vanilla_paths(self, new_root: Path):
+        replacement = os.path.abspath(os.fspath(new_root))
+        updates = []
+        with self.lock:
+            rows = self.conn.execute("SELECT path, abs_path FROM assets").fetchall()
+            for row in rows:
+                rebased = _RE_VANILLA_ROOT.sub(lambda _match: replacement, row["abs_path"])
+                if rebased != row["abs_path"]:
+                    updates.append((rebased, row["path"]))
+            if updates:
+                self.conn.executemany("UPDATE assets SET abs_path = ? WHERE path = ?", updates)
+                self.conn.commit()
+
     def costume_records(self) -> list["AssetRecord"]:
         with self.lock:
             rows = self.conn.execute(
@@ -325,6 +355,7 @@ _RE_CLASSIFY_PORTRAIT = re.compile(r"portrait_(\d+)\.(\d+)_")
 _RE_CLASSIFY_BOSSNAME = re.compile(r"bossname_(\d+)\.(\d+)_")
 _RE_CLASSIFY_BOSS_SPRITE = re.compile(r"boss_(\d+)_(.+)\.png$")
 _RE_CLASSIFY_MONSTER = re.compile(r"monster_(\d+)_(.+)\.png$")
+_RE_VANILLA_ROOT = re.compile(r"(?i)^.*?[\\/]vanilla_resources(?=[\\/]|$)")
 
 
 def _normalized_items(maps: dict) -> list[tuple[str, str, dict]]:

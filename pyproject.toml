@@ -4,20 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "itm"
-version = "0.3.0b1"
+version = "1.0.0"
 description = "ITM (Isaac Texture Manager) - The Binding of Isaac appearance resource conflict organizer"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["pywebview>=6.2", "Pillow>=10"]
+dependencies = ["Pillow>=10"]
 
 [project.optional-dependencies]
 dev = ["pytest>=7", "pyinstaller>=6", "build>=1"]
-
-[project.scripts]
-itm = "itm.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-itm = ["static/*", "static/locales/*"]
+itm = ["locales/*"]
+
+[tool.pytest.ini_options]
+cache_dir = "dist/.private/pytest-cache"

@@ -1,192 +1,269 @@
 <div align="center">
 
-<img src="icon.svg" width="160" height="160" alt="ITM 图标">
+<img src="icon.svg" width="160" height="160" alt="ITM icon">
 
 # ITM — Isaac Texture Manager
 
-**以撒材质管理器 · 《以撒的结合》Repentance+ 外观资源冲突整理工具**
+**Appearance resource conflict organizer for The Binding of Isaac: Repentance+**
 
-Windows 原生桌面程序 · 逐文件选择来源 · ANM2 混搭与结构查看 · 本地运行
+Windows desktop app · per-file source selection · ANM2 mixing and structure inspection · runs locally
 
-**当前版本：0.3.0 Beta 1**
+**Current version: 1.0.0**
 
 </div>
 
-简体中文 | [English](README_EN.md)
+[简体中文](README_zh-CN.md) | English
 
 ---
 
-## 这是什么
+## What is ITM
 
-ITM（Isaac Texture Manager，以撒材质管理器）用于整理多个外观 Mod 叠加后产生的资源冲突。
+ITM (Isaac Texture Manager) organizes resource conflicts caused by stacking multiple appearance mods.
 
-以撒的外观资源往往非常碎：同一个角色、Boss、道具或敌人可能分布在不同的 `content/`、`resources/`、`resources-dlc3/` 路径中，还会有编号副本、大小写变体、ANM2 动画与多张精灵表依赖。单纯调整 Mod 顺序，通常只能让一整个 Mod 覆盖另一个 Mod，很难精确决定“哪个文件生效”。
+Isaac appearance resources are scattered across `content/`, `resources/`, `resources-dlc3/`, and often include numbered copies, case variants, ANM2 animations, and multi-spritesheet dependencies. Reordering mods usually makes one whole mod override another, so it is difficult to decide precisely which file should take effect.
 
-ITM 的处理方式是：
+ITM works like this:
 
-1. 扫描 Mods 目录中的视觉资源。
-2. 按逻辑路径、原版数据库和语义分组建立资源槽。
-3. 每个资源槽单独选择来源，可以选择任意 Mod、备份或原版。
-4. 物理保留选中的文件，而不是生成新的覆盖 Mod。
-5. 导出整理后的 Mod 文件夹，或直接应用到当前 Mods 目录。
+1. Scan visual resources under the Mods folder.
+2. Build resource slots from logical paths, the vanilla catalog, and semantic grouping.
+3. Pick a source for each slot independently: any mod, a backup, or vanilla.
+4. Physically keep only the selected file instead of creating an extra override mod.
+5. Export a cleaned Mods folder, or apply the result directly to the current Mods folder.
 
-它特别适合外观整合包作者，以及安装了多个来源复杂、互相包含的外观包的用户。
+It is aimed at appearance pack authors and users who install several overlapping appearance mods.
 
----
+## Demo
 
-## 主要功能
+<p align="center">
+  <img src="Media/overview.gif" width="860" alt="ITM overview: grouped conflicts, source cards, previews, and the action bar">
+</p>
 
-### 逐文件冲突整理
+### Resolve one slot at a time
 
-- 识别不同 Mod 对同一逻辑路径的覆盖。
-- 区分 `content/`、`resources/`、`resources-dlc3/`。
-- 路径比较区分大小写，避免误删 `CharacterMenu.anm2` 与 `charactermenu.anm2` 这类变体。
-- 编号副本例如 `foo (2).png` 作为冗余候选处理，不当作运行时正式文件。
-- 同内容文件可以隐藏或自动合并，但不会把不同物理来源悄悄混成一个来源。
-- 支持选择原版作为最终来源。
+<p align="center">
+  <img src="Media/source-selection.gif" width="620" alt="Selecting and replacing a source for one conflicting resource slot">
+</p>
 
-### 语义分组
+### Filter and inspect the index
 
-- 道具图标与服装按道具 ID 归组。
-- Boss 贴图、头像和血条图标按原版实体数据归组。
-- 角色颜色、身体部件、形态和状态变体按基础名称归组。
-- 尽可能把相关资源放在一起，但每个资源槽仍然独立选择。
+<table>
+  <tr>
+    <td valign="top" width="50%">
+      <img src="Media/filters.png" width="100%" alt="Multi-select conflict, compatibility, category, and state filters">
+      <br><sub>Multi-select conflict, compatibility, category, and state filters.</sub>
+    </td>
+    <td valign="top" width="50%">
+      <img src="Media/scan-statistics.png" width="100%" alt="Scan statistics for mods, files, conflicts, sources, and caches">
+      <br><sub>Scan statistics and incremental-cache details.</sub>
+    </td>
+  </tr>
+</table>
 
-### ANM2 动画与精灵表
+### Preview animations, layers, and mixed sheets
 
-- 预览 ANM2 使用的精灵表。
-- 播放循环动画，可切换动画和播放速度；预览默认逐帧，可手动切换为 ANM2 插值。
-- 按 XPivot / YPivot 定位，尽量保持与原游戏一致的裁切和播放方式。
-- 图层区域查看器：按图层颜色标注动画帧的贴图裁切区域，支持动画筛选、悬停高亮和图层显隐。
-- 支持 DLC 资源中常见的 `..\..\resources-dlc3\...` 相对路径。
-- 支持多精灵表 ANM2 混搭。
-- 混搭结果提供动画预览和各精灵表静态图片预览。
-- 图片预览支持放大、缩小、适应窗口、1:1 和白底开关。
-- 实验性 ANM2 编辑：添加/删除图层和动画、修改精灵表引用；修改先进入草稿，应用/导出时才写入。
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <img src="Media/animation-preview.gif" width="250" alt="ANM2 animation playback and frame stepping">
+      <br><sub>ANM2 playback, frame stepping, speed, and interpolation.</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="Media/anm2-layers.gif" width="200" alt="ANM2 layer and region preview">
+      <br><sub>Layer visibility and crop-region inspection.</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="Media/anm2-mixing.gif" width="520" alt="Mixing spritesheets from different ANM2 sources">
+      <br><sub>Choose a base ANM2 and mix individual spritesheets.</sub>
+    </td>
+  </tr>
+</table>
 
-### PNG 贴图区域替换（实验性）
+### Inspect images and configure the app
 
-- 在 PNG 槽位点击“⚠ 贴图区域编辑”，选择一个目标来源和同槽位的区域来源。
-- 可以在目标图或来源图上手动拖动一个或多个矩形；来源图只用于定位，不会被修改。矩形支持拖动移动和拖角调整大小。默认整块替换（含透明像素），也可以切换为只粘贴不透明像素。
-- 区域按相同坐标复制，适合同尺寸版本或 Mod 扩展画布；区域外的目标内容保持不变。
-- 支持“反向（替换框外）”：只替换矩形之外的内容；矩形可以拖动调整位置。
-- 修改先进入草稿，应用或导出时才写入目标 PNG；草稿操作可以重新点开编辑、调整来源/透明度/反向选项后再更新。
-- 目标图和来源图默认同步滚动，也可以取消勾选后分别查看；支持白底查看透明区域，编辑器重绘时会保持当前缩放和滚动位置。当前 UI 提供基础测试编辑器，后续新 UI 会复用同一套 `texture_edits` 协议。
+<table>
+  <tr>
+    <td valign="top">
+      <img src="Media/image-preview.gif" width="520" alt="Zooming, panning, fitting, and changing the image preview background">
+      <br><sub>Wheel zoom, drag panning, fit/1:1, and a white background toggle.</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="Media/settings.gif" width="270" alt="Runtime paths, scan scope, write-back rules, language, and drafts">
+      <br><sub>Runtime paths, scan scope, write-back rules, language, and drafts.</sub>
+    </td>
+  </tr>
+</table>
 
-### 依赖与兼容性预检
+### Move around quickly
 
-ITM 会记录 ANM2 与贴图之间的关系，并在应用或导出前检查：
-
-- ANM2 引用的贴图是否存在。
-- 图层是否引用了不存在的精灵表。
-- 动画是否引用了不存在的图层。
-- ANM2 与贴图是否来自不同 Mod。
-- 当前选择是否与 ANM2 原本配套的贴图不同。
-- 自定义 ANM2 与原版相比是否存在图层或动画差异。
-- 游戏按字面路径读取 ANM2 精灵表和资源名。同一服装名但空格/下划线不同的文件仍是独立槽位，ITM 会互相跳转并显示“本文件被哪些生效来源的 ANM2 引用”；未被引用的变体可能冗余，但不会自动合并、改名或删除。
-
-提示分为两级：
-
-- **错误**：缺文件、引用无效等明确问题，会阻止应用或导出。
-- **信息提示**：结构差异、跨来源混搭、裁切越界等，可能是 Mod 的有意设计，不阻止操作。
-
-### 筛选与定位
-
-- 搜索、分类、兼容性状态、只看已选/只看未选可叠加使用。
-- 冲突类型改为多选复选框，不再是单选下拉：
-  - 默认只勾四种真实冲突；
-  - 可额外勾选冗余副本、备份回退、备份对比；
-  - 提供“待处理项 / 全部类型 / 仅备份项 / 冗余副本 / 清空”预设。
-- 空类型集合表示全部类型；筛选在资源槽级别生效，不只过滤分组。
-- “隐藏同内容冲突”可隐藏多个 Mod 哈希相同、仅路径不同的正式文件。
-- 备份回退和备份对比分别由两个独立开关控制。
-- 点击统计栏的“真实冲突”会清空搜索和其他筛选，只保留四种真实冲突并定位。
-
-### 关联资源跳转
-
-ANM2 和贴图会建立双向关联。详情区可以一键跳到关联资源，且不会清空当前搜索和筛选条件，适合检查“贴图换了，ANM2 是否也应该同步更换”。
-
-### 当前生效来源
-
-ITM 会读取 Isaac 日志中的 Mod 加载顺序，并结合 DLC / 本体命名空间优先级，标记当前实际生效的来源。没有 Mod 文件时，原版会标记为当前生效。
-
-### 备份与回退
-
-- 可选择应用前自动备份整个 Mods 目录。
-- 备份路径和开关会保存，下次启动继续使用。
-- 可把备份目录作为额外扫描来源。
-- 当前只有单个 Mod 资源、但备份中仍有对应文件时，会显示为“备份对比”，即使两者内容相同也不会隐藏。
-- 已经恢复为原版、但备份里仍有文件的资源，会显示为“备份回退项”。
-- 备份对比和备份回退项不属于真实冲突，但会出现在默认待处理列表中。
-- 选择备份来源即可把文件重新写回 Mod 目录。
-- 备份文件本身不影响游戏；只有主动选择恢复时才会检查备份资源的兼容性。
-
-### 增量扫描
-
-- 应用或扫描后图片 URL 会带版本号，避免界面继续显示旧的贴图缩略图。
-- 文件哈希、ANM2 结构和依赖解析结果会缓存。
-- 没有变化的文件不会重新哈希或解析。
-- 程序外手动新增、删除、改名、替换和原地修改也能检测。
-- Windows 下结合 NTFS 变更时间、文件 ID、大小、mtime 和首/中/尾采样签名判断文件是否变化。
-- 应用后会复用未变化文件的哈希、ANM2 解析结果和未受影响槽位，只重建本次选择涉及的槽位及引用它们的 ANM2；同时保留未参与本次重建的原版文件缓存，避免后续全量扫描重新读取数千个原版文件。导出到新目录时，输出目录仍需要一次完整扫描。
-- 分类结果按逻辑路径缓存，常用正则预编译，依赖解析和文件存在性在同一次扫描内复用，避免重复计算。
-- 文件签名改为单次打开同时读取 NTFS 变更时间、大小和采样，减少每个文件的重复磁盘访问。
-- 开发机实测（约 40 个 Mod、1.5 万资源槽）：从零全量扫描约 20–45 秒；无变化重扫约 4–6 秒；单文件变化导致的全量重建约 8 秒；应用单个资源后的定向重建约 5–8 秒。实际时间取决于磁盘、杀毒软件和 Mod 数量。
-- 升级缓存版本后的第一次扫描会重新解析规格，可能更慢；之后恢复缓存速度。
-
-### 其他
-
-- 原生 JSON 选择导入与导出。
-- 备注按资源组保存。
-- 未应用的选择作为草稿保存；应用成功后自动清空。
-- 再次点击已选来源可取消选择。
-- 支持全局清空所有已选。
-- 可选择只应用当前搜索和筛选范围内可见的项目。
-- 真实冲突与冗余分开统计；冲突类型筛选支持多选叠加，默认勾选四种真实冲突，可再叠加备份/冗余类型，并可与“只看已选”组合。点击统计栏的“真实冲突”会清除其他筛选并定位。
+<table>
+  <tr>
+    <td align="center" valign="top">
+      <img src="Media/command-palette.png" width="360" alt="Command palette with scan, audit, apply, export, navigation, and draft actions">
+      <br><sub>Command palette for scan, audit, apply, export, navigation, and drafts.</sub>
+    </td>
+    <td valign="top">
+      <img src="Media/theme-switching.gif" width="100%" alt="Switching between the dark and light interface themes">
+      <br><sub>Dark and light themes share the same layout.</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
-## 运行环境
+## Features
 
-- Windows 10 / Windows 11 x64。
-- 《以撒的结合》Repentance+。
-- Microsoft Edge WebView2 运行时。
-  - Windows 11 通常已经自带。
-  - 如果没有窗口或界面无法显示，请安装 WebView2 Runtime。
+### Per-file conflict resolution
 
-使用 EXE 版本不需要安装 Python。
+- Detects overrides of the same logical path across mods.
+- Distinguishes `content/`, `resources/`, and `resources-dlc3/`.
+- Path comparison is case-sensitive, so `CharacterMenu.anm2` and `charactermenu.anm2` are not treated as the same conflict.
+- Numbered copies such as `foo (2).png` are handled as redundant candidates, not runtime files.
+- Identical content can be hidden or auto-merged without silently merging different physical sources.
+- Vanilla can be selected as the final source.
+
+### Semantic grouping
+
+- Item icons and costumes are grouped by item ID.
+- Boss textures, portraits, and health-bar icons are grouped by vanilla entity data.
+- Character colors, body parts, forms, and state variants are grouped by base name.
+- Related resources are kept together, while every slot remains independently selectable.
+
+### ANM2 animations and spritesheets
+
+- Preview the spritesheets used by an ANM2.
+- Play looping animations with selectable animation and speed; previews step frames by default and can switch to ANM2 interpolation.
+- Positions frames by XPivot / YPivot to approximate in-game cropping and playback.
+- Layer-region viewer: colors each layer's frame crop regions with animation filtering, hover highlighting, and per-layer visibility.
+- Supports relative DLC paths such as `..\..\resources-dlc3\...`.
+- Supports multi-spritesheet ANM2 mixing.
+- Mixed results provide an animation preview and static image previews per spritesheet.
+- Image preview supports zoom in/out, fit, 1:1, and a white background toggle.
+- Experimental ANM2 editing: add/remove layers and animations, and change spritesheet references; edits stay in a draft until apply/export.
+
+### PNG texture region replacement (experimental)
+
+- Click "Texture region edit" on a PNG slot, then choose a target source and a region source from the same slot.
+- Drag on either the target or source image (the source is only used for positioning and is never modified). Rectangles can be moved and resized by their corners. Full RGBA replacement (including transparent pixels) is the default; switch to opaque-only pasting if needed.
+- Regions are copied at the same coordinates, suitable for same-size variants or extended Mod canvases; pixels outside the regions are preserved.
+- "Inverse (replace outside)" replaces everything outside the rectangles; rectangles can be dragged to reposition them.
+- Changes enter a draft and are written only on Apply or Export; saved operations can be reopened, adjusted, and updated.
+- Target and source images scroll in sync by default; uncheck this to inspect them independently. A white-background toggle makes transparent areas easier to see, and the editor preserves its zoom and scroll position across redraws. Edits use the `texture_edits` draft protocol.
+
+### Dependency and compatibility preflight
+
+ITM records relationships between ANM2 files and textures and checks before apply/export:
+
+- Whether textures referenced by the ANM2 exist.
+- Whether layers reference missing spritesheets.
+- Whether animations reference missing layers.
+- Whether the ANM2 and its textures come from different mods.
+- Whether the current selection differs from the ANM2's original matching textures.
+- Whether a custom ANM2 differs from vanilla in layers or animations.
+- The game resolves ANM2 spritesheets and resource names literally. Costume files with the same name but different separators remain separate slots; ITM cross-links them and shows which effective ANM2 sources reference each file. Unreferenced variants may be redundant, but ITM never merges, renames, or deletes automatically.
+
+Warnings have two levels:
+
+- **Error**: missing files, invalid references, and other definite problems block apply/export.
+- **Info**: structure differences, cross-source mixing, crop overflow, etc. may be intentional mod design and do not block the operation.
+
+### Filtering and locating
+
+- Search, category, compatibility status, selected-only, and unselected-only can be combined.
+- Conflict-type filtering is now a multi-select checkbox group instead of a single dropdown:
+  - the four real-conflict types are checked by default;
+  - redundant copies, backup rollback, and backup comparison can be added;
+  - presets: Pending / All types / Backup only / Redundant / Clear.
+- An empty type set means all types. Filtering applies at the slot level, not just to groups.
+- "Hide identical-content conflicts" hides normal files whose hashes match across mods and differ only by path.
+- Backup rollback and backup comparison have separate visibility toggles.
+- Clicking "real conflicts" in the stats bar clears search/other filters, keeps the four real-conflict types, and locates them.
+
+### Related resource navigation
+
+ANM2 files and textures are linked bidirectionally. The detail panel can jump to a related resource without clearing the current search or filters, which helps check whether an ANM2 should change together with its textures.
+
+### Currently active source
+
+ITM reads the mod load order from the latest Isaac log and combines it with DLC / base namespace priority to mark the source actually used by the game. When a mod has no normal file, vanilla is marked as active.
+
+### Backup and rollback
+
+- Optionally back up the whole Mods folder before applying.
+- The backup path and toggle are saved for the next launch.
+- A backup folder can be added as an extra scan source.
+- When only one mod has a resource but a backup still contains the file, it appears as a "backup comparison" even if both files are identical.
+- Resources already restored to vanilla but still present in a backup appear as "backup rollback items".
+- Backup comparisons and rollback items are not real conflicts. Use the Backup view or the filter panel to display them.
+- Selecting a backup source writes the file back into the Mods folder.
+- Backup files do not affect the game; compatibility is checked only when restoring.
+
+### Incremental scanning
+
+- Image URLs are versioned after apply or scan, so the UI does not keep showing stale texture thumbnails.
+- File hashes, ANM2 structures, and dependency results are cached.
+- Unchanged files are not re-hashed or re-parsed.
+- External adds, deletes, renames, replacements, and in-place edits are detected.
+- On Windows, file signatures combine NTFS change time, file ID, size, mtime, and head/middle/tail sample hashes.
+- After apply, unchanged hashes, ANM2 parse results, and unaffected slots are reused; only slots touched by the operation and ANM2s referencing them are rebuilt. Vanilla cache entries not used by the targeted rebuild are kept, so later full scans do not re-read thousands of unchanged vanilla files. Export to a new directory still needs one full scan of that output.
+- Classification is cached by logical path, common regular expressions are precompiled, and dependency/file-existence lookups are reused within a scan.
+- File signatures now open each file once to read NTFS change time, size, and samples, avoiding duplicate disk access.
+- On the development machine (about 40 mods and 15k slots): a full scan from scratch takes about 20–45 seconds; a no-change rescan takes about 4–6 seconds; a one-file full rebuild takes about 8 seconds; a targeted rebuild after applying one resource takes about 5–8 seconds. Actual times depend on disk, antivirus, and mod count.
+- The first scan after a cache-version upgrade reparses specs and may be slower; later scans return to cached speed.
+
+### Other
+
+- Native JSON selection import and export.
+- Notes are saved per resource group.
+- Unapplied selections are stored as drafts; a successful apply clears them.
+- Clicking an already selected source cancels the selection.
+- Global clear-all for selections.
+- Optionally apply only items visible under the current search and filters.
+- Real conflicts and redundant copies are counted separately. Conflict-type filters are multi-select and can be stacked: the four real-conflict types are checked by default, and backup/redundant types can be added and combined with "Selected only". Clicking "real conflicts" in the stats bar clears other filters and locates them.
 
 ---
 
-## 安装与首次启动
+## Requirements
 
-GitHub Release 提供的 ZIP 通常包含：
+- Windows 10 / Windows 11 x64.
+- The Binding of Isaac: Repentance+.
+- The Electron runtime is bundled with the portable and release builds.
+
+The EXE build does not require Python.
+
+---
+
+## Installation and first launch
+
+A release ZIP contains:
 
 - `ITM.exe`
-- `locales/`：外置语言包文件夹
+- `resources/app/` — Electron main process, preload and built UI
+- `resources/locales/` — editable language packs
+- `resources/backend/` — Python executable and runtime only
+- Electron runtime files and DLLs
 
-解压到同一个文件夹中，然后运行 `ITM.exe`。`locales/` 可以直接打开编辑或新增语言文件。
+Extract the whole ZIP into one folder and run `ITM.exe`.
 
-可选文件：
+Optional extra files:
 
-- `ITM.ico`：程序图标，用于创建快捷方式。
+- `ITM.ico` — program icon for shortcuts.
 
-原版资源不随仓库或发布包提供。ITM 需要用户自行准备从游戏解包出的原版资源目录，详见下一节。
+The build does not include game vanilla resources. Choose a ZIP or extracted folder during first-run setup; the app does not auto-detect archives by filename.
 
-### 只使用 EXE
+### EXE only
 
-只复制 `ITM.exe` 也可以启动，但需要在“高级设置 → 原版资源包 / 已解包目录”中手动指定原版资源。未指定时，Mod 冲突扫描仍可进行，但原版分类、语义分组和原版预览会受到限制。
+`ITM.exe` must stay beside `resources/`; copying the executable alone is unsupported. Select vanilla resources in "Runtime settings → Vanilla resource pack / extracted folder". Without them, mod conflict scanning still works, but vanilla classification, semantic grouping, and vanilla previews are limited.
 
-不复制 `locales/` 时，程序会使用内置语言包兜底，界面仍可正常使用，但无法在外置文件夹中修改或新增语言。
+Language packs live in `resources/locales/` and can be edited or extended directly.
 
-### 原版资源（需自行准备）
+### Vanilla resources (bring your own)
 
-仓库和 Release 不上传原版资源解包文件。ITM 需要一份从你自己的游戏解包出的资源目录；它只用于识别原版、建立分类数据库和显示原版预览，不会修改这些文件。
+The repository and release packages do not include extracted vanilla resources. ITM expects resources extracted from your own game; they are used only to identify vanilla files, build the classification database, and show vanilla previews. They are never modified.
 
-支持 ZIP 或已解包目录。根目录应包含 `resources/`，DLC 资源则包含 `resources-dlc3/`；推荐两者都提供。结构大致如下：
+A ZIP or an extracted folder is supported. Its root should contain `resources/`; DLC resources live under `resources-dlc3/`. Providing both is recommended. The layout is roughly:
 
 ```text
-原版资源目录/
+vanilla-resources/
 ├─ resources/
 │  ├─ gfx/
 │  │  ├─ characters/
@@ -203,357 +280,383 @@ GitHub Release 提供的 ZIP 通常包含：
 └─ resources-dlc3/
    ├─ gfx/
    │  └─ ...
-   └─ entities2.xml / items.xml / players.xml / costumes2.xml（如果解包结果包含）
+   └─ entities2.xml / items.xml / players.xml / costumes2.xml (if present in your extraction)
 ```
 
-判断解包是否正确：打开目录后应能**直接看到 `gfx` 文件夹和上述 XML**，而不是再套一层 `content/`、`resources/` 或压缩包。至少要有 `resources/` 或 `resources-dlc3/` 之一；缺少 `gfx/` 或 XML 会导致分类、语义分组或原版预览不完整。
+To verify your extraction: open the folder and you should see `gfx` and the XML files **directly**, not another nested `content/`, `resources/`, or archive. At least one of `resources/` or `resources-dlc3/` is required; missing `gfx/` or XML files will limit classification, grouping, or vanilla previews.
 
-ZIP 文件名可以任意；在“高级设置 → 原版资源包 / 已解包目录”中手动选择即可。若命名为 `ITM_vanilla_resources.zip` 并放在 `ITM.exe` 旁，程序会自动识别。首次使用 ZIP 时会解压到 `data/vanilla_resources/`，因此第一次扫描可能较慢。
+The ZIP filename is arbitrary; select it under "Runtime settings → Vanilla resource pack / extracted folder". Use the folder button for an extracted directory or the archive button for a ZIP file. A ZIP is extracted to `data/vanilla_resources/` on first use, so the first scan may be slower.
 
 ---
 
-## 基本使用流程
+## Basic workflow
 
-### 1. 选择 Mods 目录
+### 1. Select the Mods folder
 
-选择类似：
+Choose a folder like:
 
 ```text
 ...\The Binding of Isaac Rebirth\mods
 ```
 
-游戏目录会从 Mods 目录的父目录自动推断。
+The game folder is inferred from the parent of the Mods folder.
 
-### 2. 扫描
+### 2. Scan
 
-点击“扫描 / 刷新缓存”。
+Click "Scan / Refresh cache".
 
-扫描完成后，左侧显示语义分组，中间显示该组的资源槽，右侧显示当前资源槽的来源和预览。
+After scanning, the left side shows semantic groups, the middle shows the slots in the selected group, and the right side shows sources and previews for the active slot.
 
-### 3. 选择来源
+### 3. Select a source
 
-每个资源槽可以选择：
+Each slot can use:
 
-- 任意 Mod 的正式文件；
-- 编号副本；
-- 备份来源；
-- 原版。
+- a normal file from any mod;
+- a numbered copy;
+- a backup source;
+- vanilla.
 
-“当前生效”表示游戏目前实际使用的来源。
+"Active now" marks the source currently used by the game.
 
-再次点击已经选中的来源可以取消选择。
+Clicking an already selected source cancels the selection.
 
-### 4. 检查关联资源
+### 4. Check related resources
 
-如果资源是 ANM2，详情区会显示它引用的贴图。点击关联资源可以直接跳转，当前筛选条件保持不变。
+For ANM2 resources, the detail panel lists referenced textures. Clicking a related resource jumps to it while keeping the current filters.
 
-如果只更换贴图，建议同时检查对应 ANM2 是否需要同步更换。
+If you replace only a texture, also check whether the matching ANM2 should be replaced.
 
-### 5. 应用或导出
+### 5. Apply or export
 
-底部提供两个操作：
+The bottom bar has two actions:
 
-- **直接应用**：修改当前 Mods 目录。
-- **导出整理后的 Mod 文件夹**：先复制当前 Mods，再在副本上应用选择，不修改原目录。
+- **Apply directly**: modifies the current Mods folder.
+- **Export cleaned Mods folder**: copies the current Mods folder first, then applies selections to the copy without touching the original.
 
-建议第一次使用时优先导出，确认结果后再直接应用。
-
----
-
-## 高级设置
-
-### 原版资源
-
-指定原版资源 ZIP 或已解包目录。留空时会在 EXE 旁自动寻找 `ITM_vanilla_resources.zip`。
-
-### 备份对比目录
-
-把备份目录作为额外来源参与扫描。开启“显示备份回退项”后，可以恢复当前已经不存在的 Mod 文件。
-
-### 应用备份
-
-- 开启“每次应用前备份当前 Mods”后，应用前会备份整个 Mods 目录。
-- 备份路径应选择一个父文件夹，ITM 会在其中创建新的时间戳备份子目录。
-- 关闭开关后直接应用，不创建备份。
-
-### 应用与整理选项
-
-以下设置类选项会保存到本地配置，下次启动继续使用：
-
-- 选择后自动下一个。
-- 仅应用当前列表可见项。
-- 本体选择同步到 DLC。
-- 应用 / 导出时清除冗余。
-- 每次应用前备份当前 Mods。
-- 显示仅原版差异、备份回退项与备份对比项。
-
-搜索、分类、类型和兼容性筛选条件不会缓存。
-- 导入 / 导出选择 JSON。
-- 清除全部冗余。
-- 自动合并同内容。
-- 清空所有已选。
+For the first run, prefer export, verify the result, then apply directly.
 
 ---
 
-## 界面语言
+## Runtime settings
 
-- 默认跟随系统语言，目前内置 English 和简体中文。
-- 程序旁的 `locales/` 文件夹是外置语言包，优先于内置版本加载。
-- 语言包是普通 JSON，可以直接编辑，也可以新增其他语言。
-- 新增语言：复制 `locales/en.json` 为 `locales/ja.json`，修改 `_meta.nativeName`（语言下拉中的显示名），翻译内容后重启 ITM，即可在“高级设置 → 语言”中选择。
-- 外置文件缺失或缺少某些 key 时，会回退到内置版本或英语，不会影响启动。
-- 可在“高级设置 → 语言”中手动切换，选择会保存到本地配置。
-- 只翻译界面文案、按钮、提示和对话框；Mod 名称、资源路径、分组名和游戏内资源名保持原样。
-- 后端错误提示与操作进度使用同一套语言包。
+### Vanilla resources
 
-源码中的内置语言包位于 `src/itm/static/locales/`，构建自用版时会同时复制到 `dist/selfuse/locales/`。
+Specify the vanilla resource ZIP or an extracted folder. No other archives are detected automatically.
 
----
+### Backup comparison folder
 
-## ANM2 混搭说明
+Use a backup folder as an extra scan source. With "Show backup rollback items" enabled, mod files that no longer exist can be restored.
 
-进入 ANM2 资源槽后，点击“混搭模式”。
+### Apply backup
 
-1. 选择一个基础 ANM2。
-2. 按精灵表 ID 为每张表选择来源。
-3. 查看动画合成预览和各表静态图片。
-4. 关闭混搭模式后仍会保留预计结果。
-5. 应用或导出时，ITM 会重写 ANM2 的精灵表路径，并把替换图片放到对应 `__itm_mix` 目录。
+- With "Back up the Mods folder before each apply", the whole Mods folder is backed up first.
+- Choose a parent folder; ITM creates a new timestamped backup subfolder there.
+- Disable the toggle to apply without a backup.
 
-注意：
+### Apply and cleanup options
 
-- ANM2 混搭目前按精灵表工作，不会自动合并缺失的动画层。
-- 如果基础 ANM2 本身缺少 `Sign` 等功能层，仅替换精灵表无法把该层补回来；可在实验性 ANM2 编辑中从结构相近的 ANM2 添加图层和动画。
-- 结构差异只是信息提示，因为很多 Mod 会故意采用自己的动画体系。
+These settings are saved locally and reused on the next launch:
 
----
+- Jump to the next slot after selecting.
+- Apply only items visible in the current list.
+- Sync base-resource selections to DLC.
+- Remove redundant copies on apply/export.
+- Back up the Mods folder before each apply.
+- Show vanilla-only differences, backup rollback items, and backup comparison items.
 
-## ANM2 区域查看与实验编辑
+Search, category, type, and compatibility filters are not cached.
 
-### 图层区域
-
-在 ANM2 来源卡片的预览里切换到“图层区域”：
-
-- 每个图层用一种颜色叠加在贴图上，标出动画帧实际使用的裁切范围。
-- 可筛选“全部动画”或单个动画。
-- 悬停图例会高亮对应区域，点击图例可以隐藏或显示该图层。
-- 区域来自 ANM2 帧数据，不等于 Lua 在运行时的实际显隐。
-
-动画预览默认逐帧，与游戏常见表现更接近；点击“逐帧”按钮可切换回 ANM2 插值预览。该开关只影响预览，不修改文件。
-
-### 实验性 ANM2 编辑
-
-在 ANM2 槽位详情点击“⚠ ANM2 编辑模式”。这是实验功能，修改先进入草稿，只有应用或导出时才写入。
-
-- 先选择当前槽的目标 ANM2 来源。
-- 可以添加或删除图层。
-- 可以添加目标缺失的动画，或删除现有动画。目标缺同名动画/图层时会警告，并允许“强制添加（跳过）”。
-- 可以修改精灵表引用：先选择 ANM2 的某个精灵表，再从其他 Mod、备份或原版中选择贴图来源。应用时会把贴图复制到目标 Mod，并重写 ANM2 的 Spritesheet Path。
-- 待应用修改会以徽标标出；应用成功后草稿清空。
-
-注意：
-
-- ANM2 动画由游戏逻辑/Lua 触发。ITM 无法验证新增动画是否会被调用，也无法验证层名是否被 Lua 使用。
-- 添加动画只复制目标缺失的动画；写入时会按层名/Null 名映射，目标缺失的轨道会跳过。
-- 删除动画、修改贴图引用都可能破坏现有表现，风险由用户承担。
-- 应用 ANM2 编辑后，会重建该槽位及引用相关贴图的 ANM2，扫描比普通增量重扫略慢，但不再整表重建。
-- 混搭和图层/动画/贴图引用编辑都应与实际游戏测试配合使用。
+- Import / export selections JSON.
+- Clear all redundant copies.
+- Auto-merge identical content.
+- Clear all selections.
 
 ---
 
-## 选择缓存行为
+## Electron desktop shell
 
-ITM 区分两种选择状态：
+The desktop build uses Electron while keeping the React UI and Python HTTP backend separate:
 
-- **未应用草稿**：修改选择后退出，下次启动会恢复；扫描/刷新完成后也会从后端恢复选择、混搭和 ANM2 编辑草稿。
-- **已应用**：直接应用成功后自动清空选择、混搭和 ANM2 编辑草稿，备注保留。
+- Electron owns the window; the Python backend serves the local API and the built UI from `src/itm/static`.
+- Electron uses a frameless window with in-app minimize, maximize/restore and close controls. They share the web layer, so Settings, image previews and modals cover them correctly.
+- Empty top-bar space remains draggable; app actions and window controls are marked as non-drag regions.
+- Portable data lives in `dist/selfuse/data/`, beside `ITM.exe`. Rebuilding preserves it; Mods and backups stay in their original locations.
 
-旧版本没有草稿标记的缓存按“已应用”处理，不会在启动时自动选中资源。
+Development:
 
----
-
-## 数据与隐私
-
-ITM 完全在本地运行，不会上传 Mod、资源、选择或截图。
-
-程序会在自身目录的 `data/` 中保存：
-
-- 路径配置；
-- 原版分类数据库；
-- 扫描缓存；
-- 文件签名和 ANM2 结构缓存；
-- 未应用的选择、混搭、ANM2 编辑草稿与备注。
-
-删除 `data/` 会清除这些缓存，下次扫描会重新建立，不会修改 Mods 目录。
-
----
-
-## 从源码运行
-
-需要 Python 3.10 或更高版本，建议使用 Python 3.12。
-
-```bash
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -e .[dev]
-python -m pytest -q
+```bat
+run.bat
 ```
 
-运行：
-
-```bash
-python -m itm
-```
-
-或安装命令行入口后运行：
-
-```bash
-itm
-```
-
-仅启动本地 API：
-
-```bash
-python -m itm --headless
-```
-
----
-
-## 构建 Windows EXE
-
-ITM 分为两个目录：
-
-- `dist/selfuse/`：自用版，保留 `data/` 缓存，用于日常开发和个人测试。
-- `dist/release/`：发布版，包含 `ITM.exe`、`locales/`，以及可选的 `ITM.ico`。
-
-### 构建自用版
+Complete portable package:
 
 ```bat
 build.bat
 ```
 
-输出：
+Output: `dist/selfuse/ITM.exe`. The Python entry is API-only; Electron owns the window.
+
+---
+
+## Interface language
+
+- Follows the system language by default; English and Simplified Chinese are built in.
+- Language packs ship in `resources/locales/`.
+- Temporary local-language slot: copy `resources/locales/local.example.json` to `local.json`, edit `_meta.nativeName`, keep the `_ui` keys unchanged, and translate their values. Reopen Settings to select “Local language pack”.
+- `local.example.json` is a template and is not listed as an available language.
+- Missing external files or individual `_ui` keys fall back to English without affecting startup.
+- The selected language is saved to the local configuration.
+- Only UI text, buttons, messages, and dialogs are translated. Mod names, resource paths, group titles, and in-game resource names are kept as-is.
+- Backend error messages and operation progress use the same language packs.
+- The current build still uses exact-text DOM mapping as a temporary localization layer. User content (Mod names, paths, group titles, notes) is not translated.
+
+The built-in packs in source live in `src/itm/locales/`. Packaging copies them to `resources/locales/`.
+
+---
+
+## ANM2 mixing
+
+Open an ANM2 slot and click "Mix spritesheets".
+
+1. Choose a base ANM2.
+2. Assign a source for each spritesheet ID.
+3. Review the composite animation preview and per-sheet static images.
+4. The planned result remains visible after closing mix mode.
+5. On apply/export, ITM rewrites the ANM2 spritesheet paths and places replacement images in the corresponding `__itm_mix` folder.
+
+Notes:
+
+- Mixing works per spritesheet and does not automatically merge missing animation layers.
+- If the base ANM2 lacks a functional layer such as `Sign`, replacing spritesheets cannot restore that layer; use the experimental ANM2 editor to copy layers and animations from a similar ANM2.
+- Structure differences are informational only, because many mods intentionally use their own animation setup.
+
+---
+
+## ANM2 regions and experimental editing
+
+### Layer regions
+
+In an ANM2 source card, open the "Regions" preview tab:
+
+- Each layer is drawn in its own color over the texture, showing the crop rectangles used by animation frames.
+- Filter by all animations or one animation.
+- Hovering a legend row highlights its regions; clicking it hides or shows that layer.
+- Regions come from ANM2 frame data, not from Lua runtime visibility.
+
+Animation previews step frames by default, which is closer to common in-game behavior; click the "Step frames" button to switch back to ANM2 interpolation. This only affects the preview, never files.
+
+### Experimental ANM2 editing
+
+Open "ANM2 layer edit" in an ANM2 slot. This is experimental; edits enter a draft and are written only on apply/export.
+
+- Choose the target ANM2 source within the current slot.
+- Add or remove layers.
+- Add animations missing from the target, or remove existing animations. Missing animations/layers trigger a warning and allow "Force add (skip)".
+- Change spritesheet references: select a sheet, then choose a texture source from another mod, backup, or vanilla. On apply, ITM copies the texture into the target mod and rewrites the ANM2 Spritesheet Path.
+- Pending edits are marked with badges and cleared after a successful apply.
+
+Notes:
+
+- Animations are triggered by game logic or Lua. ITM cannot verify whether new animations will be called or whether layer names are used by Lua.
+- Adding animations copies only missing names; tracks are mapped by layer/Null name and missing tracks are skipped.
+- Removing animations or changing texture references can break existing behavior; the risk is owned by the user.
+- Applying ANM2 edits rebuilds that slot and ANM2s referencing the affected sheets; it no longer rebuilds every slot.
+- Mixing and layer/animation/texture-reference editing should be validated in-game.
+
+---
+
+## Selection cache behavior
+
+ITM distinguishes two selection states:
+
+- **Unapplied draft**: changes are restored on the next launch; a scan/refresh also restores selections, mixes, and ANM2 edit drafts from the backend.
+- **Applied**: a successful direct apply clears selections, mixes, and ANM2 edit drafts while keeping notes.
+
+Old caches without a draft flag are treated as applied and are not restored on startup.
+
+---
+
+## Data and privacy
+
+ITM runs entirely locally and does not upload mods, resources, selections, or screenshots.
+
+The portable build stores the following in `dist/selfuse/data/`:
+
+- path configuration;
+- vanilla classification database;
+- scan cache;
+- file signatures and ANM2 structure cache;
+- unapplied selections, mixes, ANM2 edit drafts, and notes;
+- Electron local storage and Chromium cache under `data/electron/`;
+- logs and crash dumps under `data/logs/` and `data/crash-dumps/`.
+
+Deleting that folder clears these caches. The next scan rebuilds them and does not modify the Mods folder.
+
+---
+
+## Run from source
+
+Python 3.10 or newer is required; Python 3.12 is recommended.
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate
+python -m pip install -e .[dev]
+```
+
+Build the UI and run Electron:
+
+```bat
+run.bat
+```
+
+Or run the layers directly:
+
+```bat
+cd frontend
+npm run build
+cd ..\desktop
+npm start
+```
+
+---
+
+## Build the Windows EXE
+
+ITM has two build outputs:
+
+- `dist/selfuse/`: Electron portable package with the Python backend.
+- `dist/release/`: release copy of the portable package.
+
+### Build the portable version
+
+```bat
+build.bat
+```
+
+Output:
 
 ```text
 dist/selfuse/ITM.exe
+dist/selfuse/data/
+dist/selfuse/resources/app/main.cjs
+dist/selfuse/resources/app/ui/
+dist/selfuse/resources/locales/
+dist/selfuse/resources/backend/itm-backend.exe
 ```
 
-自用版构建不会删除已有的 `data/` 缓存。
+Portable data lives in `dist/selfuse/data/` and is preserved across rebuilds. The release copy excludes the entire `data/` folder.
 
-### 生成发布版
+### Create the release version
 
-自用版必须经过手动测试后，才能生成发布版：
+Create the release:
 
 ```bat
 release.bat
 ```
 
-脚本会要求确认，然后从 `dist/selfuse/` 复制发布文件到 `dist/release/`。`ITM.exe` 必带，`locales/` 和 `ITM.ico` 如果存在就会一起复制；不会复制 `data/`，也不会提供原版资源解包文件。
+The script copies `dist/selfuse/` to `dist/release/` while excluding `data/`, then verifies the Electron entry, UI, locales and backend and prints hashes for the main executables.
 
-构建产物、虚拟环境、缓存和本地数据都被 `.gitignore` 排除，不应提交到仓库。
+Build outputs, virtual environments, caches, and local data are excluded by `.gitignore` and should not be committed.
 
 ---
 
-## 项目结构
+## Project structure
 
 ```text
 ITM/
+├─ frontend/                    # React + Vite UI source
+├─ desktop/                     # Electron main process, preload and portable packaging
 ├─ src/itm/
-│  ├─ app.py                    # 本地 API、桌面入口、任务进度
-│  ├─ scanner.py                # 扫描入口、遍历、增量缓存
-│  ├─ scanner_slots.py          # 槽位/来源构建
-│  ├─ scanner_rules.py          # 冲突判定、备份/原版规则
-│  ├─ scanner_relations.py      # 命名变体、引用关系、分组
-│  ├─ models.py                 # Slot/Source/Group 等数据契约
-│  ├─ exporter.py               # 直接应用与干净导出
-│  ├─ catalog.py                # 原版分类数据库
-│  ├─ anm2.py                   # ANM2 预览描述
-│  ├─ anm2_edit.py              # 图层/动画/精灵表引用编辑
-│  ├─ texture_edit.py           # PNG 区域替换
-│  ├─ anm2_profile.py           # ANM2 结构与裁切分析
-│  ├─ compat.py                 # 选择预检
-│  ├─ i18n.py                   # 后端语言包加载与翻译
-│  └─ static/
-│     ├─ index.html             # 界面结构
-│     ├─ style.css              # 界面样式
-│     ├─ app.js                 # 界面逻辑
-│     ├─ i18n.js                # 前端语言加载与查表
-│     └─ locales/               # 内置语言包（构建时复制到程序旁 locales/）
-├─ tests/                       # 自动化测试
-├─ docs/API.md                  # 本地 API 与 UI 对接契约
-├─ icon.svg                     # 矢量图标源文件
-├─ icon.ico                     # Windows 多尺寸图标
-├─ itm_entry.py                 # PyInstaller 入口
-├─ build.bat                    # 构建自用版
-├─ release.bat                  # 从已测试自用版生成发布版
-├─ make_release.py              # 发布复制与校验脚本
-├─ pyproject.toml               # Python 包配置
-├─ README.md                    # 中文说明
-└─ README_EN.md                 # English documentation
+│  ├─ app.py                    # Local HTTP API, static files and job progress
+│  ├─ scanner.py                # Scan entry, traversal, incremental cache
+│  ├─ scanner_slots.py          # Slot/source construction
+│  ├─ scanner_rules.py          # Conflict, backup, and vanilla rules
+│  ├─ scanner_relations.py      # Naming variants, references, groups
+│  ├─ models.py                 # Slot/Source/Group data contracts
+│  ├─ exporter.py               # Direct apply and clean export
+│  ├─ catalog.py                # Vanilla classification database
+│  ├─ anm2.py                   # ANM2 preview description
+│  ├─ anm2_edit.py              # Layer/animation/spritesheet-reference editing
+│  ├─ texture_edit.py           # PNG region replacement
+│  ├─ anm2_profile.py           # ANM2 structure and crop analysis
+│  ├─ compat.py                 # Selection preflight
+│  ├─ i18n.py                   # Backend language pack loading and translation
+│  ├─ locales/                  # Built-in language packs
+│  └─ static/                   # Generated frontend build output
+├─ docs/API.md                  # Local API and UI integration contract
+├─ Media/                       # README screenshots and animated demos
+├─ icon.svg                     # Vector icon source
+├─ icon.ico                     # Multi-size Windows icon
+├─ itm_entry.py                 # PyInstaller entry point
+├─ build.bat                    # Build the portable version
+├─ release.bat                  # Create a release from the portable build
+├─ make_release.py              # Release copy and verification script
+├─ pyproject.toml               # Python package configuration
+├─ README.md                    # English documentation (default)
+└─ README_zh-CN.md              # Simplified Chinese documentation
 ```
 
 ---
 
-## Beta 测试说明
+## 1.0 notes
 
-当前是 0.3.0 Beta 1 测试版，核心流程已经可用，自动化测试 104 项。以下方面仍在持续调整：
+This is the 1.0.0 release. The core workflow is usable and the automated suites pass: 111 Python tests and 3 Electron tests. Verify these experimental areas in an exported copy first:
 
-- 语义分组和名称匹配仍可能有个别误归组。
-- ANM2 预览默认逐帧；切换插值后，复杂旋转、透明和特殊动画仍可能与游戏内略有差异。
-- 多精灵表混搭、图层/动画编辑、精灵表引用修改都属于实验功能，应用前请先导出或备份。
-- PNG 贴图区域替换已提供基础测试编辑器（矩形区域、透明度模式可选）；后续新 UI 会复用同一协议。
-- “当前生效”依赖最近一次 Isaac 日志中的 Mod 加载顺序；如果日志缺失或 Mod 顺序变化，结果可能不准确。
-- 备份恢复适合文件级回退，不保证修复 Mod 自身 Lua 逻辑造成的问题。
+- Semantic grouping and name matching may still misgroup a few resources.
+- ANM2 previews step frames by default; after switching to interpolation, complex rotation, transparency, and special animations may still differ slightly.
+- Multi-spritesheet mixing, layer/animation editing, and spritesheet-reference changes are experimental. Export or back up before applying.
+- PNG region replacement is available in the desktop app (rectangular regions with selectable alpha modes).
+- "Active now" depends on the mod load order in the latest Isaac log; missing logs or changed order can make it inaccurate.
+- Backup restore is a file-level rollback and does not fix problems caused by a mod's own Lua logic.
 
-### 建议测试路径
+### Suggested test path
 
-1. 先备份整个 Mods 目录。
-2. 使用“导出整理后的 Mod 文件夹”测试，不直接修改当前目录。
-3. 检查导出结果中是否只保留预期来源。
-4. 测试原版回退、DLC / 本体资源、ANM2 区域标注、逐帧预览、多表混搭和备份恢复。
-5. 测试 ANM2 编辑草稿、应用后徽标和扫描结果；高风险编辑请先在导出副本中验证。
-6. 确认后再使用“直接应用”。
+1. Back up the whole Mods folder.
+2. Test with "Export cleaned Mods folder" first.
+3. Verify that only the intended sources remain in the export.
+4. Test vanilla rollback, DLC / base resources, ANM2 layer regions, step-frame preview, multi-sheet mixing, and backup restore.
+5. Test ANM2 edit drafts, pending badges, and scan results; validate high-risk edits in an exported copy first.
+6. Use "Apply directly" only after confirming the result.
 
 ---
 
-## 常见问题
+## FAQ
 
-### 第一次扫描很慢
+### The first scan is slow
 
-第一次需要遍历 Mod、计算哈希、建立原版分类数据库并解析 ANM2。后续扫描会使用增量缓存。
+The first scan traverses mods, computes hashes, builds the vanilla catalog, and parses ANM2 files. Later scans use the incremental cache.
 
-### 窗口没有出现
+### No window appears
 
-请确认已安装 Edge WebView2 Runtime。也可以运行：
+Check that the whole package was extracted and that `resources/app/main.cjs` and `resources/backend/itm-backend.exe` exist. Start the package from a terminal to see startup errors:
 
-```bash
-python -m itm --browser-fallback
+```bat
+ITM.exe
 ```
 
-让 ITM 使用默认浏览器打开界面。
+### Why does a mod break after choosing vanilla
 
-### 为什么选择原版后 Mod 报错
+Some functional mods check whether their own resources exist. Choosing vanilla deletes the mod file, which can fail that self-check. To use vanilla appearance, usually disable the functional mod instead of replacing only its resources.
 
-有些功能 Mod 会检查自身资源是否存在。选择原版会删除 Mod 文件，可能导致 Mod 自检失败。想使用原版外观时，通常应禁用对应功能 Mod，而不是只把它的资源换成原版。
+### Why does DLC sync not copy every resource
 
-### 为什么同步到 DLC 没有复制所有资源
+Sync only triggers for cross-mod DLC / base override conflicts when a base source is selected. DLC automatically falls back to base resources when its own copy is missing, so not every file needs duplication.
 
-同步只在处理“跨 Mod 的 DLC / 本体覆盖冲突”且选择本体来源时触发。DLC 找不到自己的资源时会自动回退使用本体资源，因此不需要给所有文件都复制一份。
+### Why do backups show "Check before restore"
 
-### 为什么备份显示“恢复前检查”
+Backup files do not participate in the running game. ITM checks their dependencies and structure only when you choose to restore them, to avoid writing broken resources back into the Mods folder.
 
-备份文件当前不参与游戏运行。只有当用户选择恢复备份时，ITM 才会检查其依赖和结构，避免把损坏资源写回 Mod 目录。
+### Why is a scan slower after apply or export
 
-### 为什么应用或导出后扫描会变慢
+Applying changes the file set, so the scanner cannot use the "unchanged file set" fast path and must rebuild all slots, dependencies, and groups. Hashes are still reused, but the structural rebuild usually takes tens of seconds. A normal no-change rescan is faster.
 
-应用会改变文件集合，扫描无法走“文件集合未变化”的快速路径，需要重建全部槽位、依赖和分组。文件哈希仍会复用，但结构重建通常需要十几秒。普通无变化重扫会更快。
+### How to clear the cache
 
-### 如何清理缓存
-
-关闭 ITM 后删除程序旁的 `data/` 目录。下次启动会重新生成分类和扫描缓存。
+Close ITM and delete `dist/selfuse/data/`. The next launch rebuilds the catalog and scan cache.
 
 ---
 
-## 许可证
+## License
 
-本项目使用 MIT License，详见 [LICENSE](LICENSE)。
+MIT License. See [LICENSE](LICENSE).

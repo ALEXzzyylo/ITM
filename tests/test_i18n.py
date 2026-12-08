@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,6 +42,13 @@ class I18nTests(unittest.TestCase):
         codes = [item["code"] for item in i18n.available_languages()]
         self.assertEqual(codes[0], "en")
         self.assertIn("zh-CN", codes)
+        self.assertNotIn("local.example", codes)
+
+    def test_locale_directory_env_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"ITM_LOCALES_DIR": tmp}):
+                self.assertEqual(i18n._builtin_dir(), Path(tmp))
+                self.assertEqual(i18n.external_locales_dir(), Path(tmp))
 
     def test_external_folder_overrides_and_extends(self):
         with tempfile.TemporaryDirectory() as tmp:

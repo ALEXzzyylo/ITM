@@ -3,11 +3,11 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import re
 import sys
 import threading
 import uuid
-import webbrowser
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,24 +21,69 @@ from .exporter import apply_cleaned_mods, export_cleaned_mods
 from .scanner import ScanResult, scan_mods
 
 APP_DIR = Path(__file__).resolve().parent
-DATA_DIR = APP_DIR.parent.parent / "data"
-if getattr(sys, "frozen", False):
+
+
+def _source_data_dir() -> Path:
+    return APP_DIR.parent.parent / "dist" / ".private" / "dev-data"
+
+
+if os.environ.get("ITM_DATA_DIR"):
+    DATA_DIR = Path(os.environ["ITM_DATA_DIR"]).expanduser()
+elif getattr(sys, "frozen", False):
     DATA_DIR = Path(sys.executable).resolve().parent / "data"
+else:
+    DATA_DIR = _source_data_dir()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = DATA_DIR / "last_config.json"
 CACHE_PATH = DATA_DIR / "scan_cache.json"
 SELECTION_PATH = DATA_DIR / "selection_cache.json"
 CACHE_VERSION = 27
+_RE_VANILLA_ROOT = re.compile(r"(?i)^.*?[\\/]vanilla_resources(?=[\\/]|$)")
 
 
-def resolve_vanilla_source(raw_path: str, game_dir: Path | None) -> Path | None:
+def _rebase_value(value, old_root: Path, new_root: Path):
+    old = str(old_root).rstrip("\\/")
+    new = str(new_root).rstrip("\\/")
+    old_folded = os.path.normcase(old)
+
+    def rebase_text(text: str) -> str:
+        folded = os.path.normcase(text)
+        if folded == old_folded:
+            return new
+        if folded.startswith(old_folded + os.sep):
+            return new + text[len(old):]
+        return text
+
+    if isinstance(value, dict):
+        return {_rebase_value(key, old_root, new_root): _rebase_value(item, old_root, new_root) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_rebase_value(item, old_root, new_root) for item in value]
+    if isinstance(value, str):
+        return rebase_text(value)
+    return value
+
+
+def _rebase_vanilla_value(value, new_root: Path):
+    replacement = str(new_root).rstrip("\\/")
+    if isinstance(value, dict):
+        return {_rebase_vanilla_value(key, new_root): _rebase_vanilla_value(item, new_root) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_rebase_vanilla_value(item, new_root) for item in value]
+    if isinstance(value, str):
+        return _RE_VANILLA_ROOT.sub(lambda _match: replacement, value)
+    return value
+
+
+def _rebase_scan_result(result: ScanResult | None, new_root: Path | None):
+    if result is None or new_root is None:
+        return
+    result.groups = _rebase_vanilla_value(result.groups, new_root)
+    result.file_cache = _rebase_vanilla_value(result.file_cache, new_root)
+    result.slots_by_path = {slot["path"]: slot for group in result.groups for slot in group["slots"]}
+
+
+def resolve_vanilla_source(raw_path: str) -> Path | None:
     raw = Path(raw_path).expanduser() if raw_path else None
-    if raw is None:
-        candidates = [
-            Path(sys.executable).resolve().parent / "ITM_vanilla_resources.zip",
-            APP_DIR.parent / "ITM_vanilla_resources.zip",
-        ]
-        raw = next((p for p in candidates if p.exists()), None)
     if raw is None:
         return None
     raw = raw.resolve()
@@ -82,15 +127,18 @@ def detect_mod_order(game_dir: Path | None = None) -> list[str]:
 
 
 def static_dir() -> Path:
+    configured = os.environ.get("ITM_STATIC_DIR")
     candidates = [
+        Path(configured) if configured else None,
         APP_DIR / "static",
+        Path(sys.executable).resolve().parent / "static" if getattr(sys, "frozen", False) else APP_DIR / "static",
         Path(getattr(sys, "_MEIPASS", APP_DIR)) / "itm" / "static",
         Path(getattr(sys, "_MEIPASS", APP_DIR)) / "static",
     ]
     for candidate in candidates:
-        if candidate.exists():
+        if candidate and candidate.exists():
             return candidate
-    return candidates[0]
+    return Path(configured) if configured else APP_DIR / "static"
 
 
 class AppState:
@@ -115,8 +163,17 @@ class AppState:
         self.carried_file_cache: dict = {}
         self.db_path = DATA_DIR / "asset_catalog.db"
         self._load_config()
+        if self._repair_local_paths():
+            self.save_config()
         self._load_cache()
         self._load_selections()
+
+    def _repair_local_paths(self) -> bool:
+        local_vanilla = DATA_DIR / "vanilla_resources"
+        if local_vanilla.exists() and (self.vanilla_dir is None or not self.vanilla_dir.exists()):
+            self.vanilla_dir = local_vanilla.resolve()
+            return True
+        return False
 
     def _load_config(self):
         if not CONFIG_PATH.exists():
@@ -182,6 +239,13 @@ class AppState:
             return
         try:
             data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
+            cached_vanilla = data.get("vanilla_dir", "")
+            cached_vanilla_path = Path(cached_vanilla) if cached_vanilla else None
+            if self.vanilla_dir and self.vanilla_dir.exists():
+                data = _rebase_vanilla_value(data, self.vanilla_dir)
+            if str(self.vanilla_dir) != cached_vanilla:
+                if self.vanilla_dir and self.vanilla_dir.exists() and (cached_vanilla_path is None or not cached_vanilla_path.exists()):
+                    data = _rebase_value(data, cached_vanilla_path, self.vanilla_dir)
             if str(self.mods_dir) != data.get("mods_dir") or str(self.game_dir) != data.get("game_dir") or str(self.vanilla_dir) != data.get("vanilla_dir") or str(self.backup_compare_dir) != data.get("backup_compare_dir"):
                 return
             if data.get("version") != CACHE_VERSION:
@@ -198,6 +262,8 @@ class AppState:
             self.cache_time = data.get("cached_at", "")
             if self.db_path.exists():
                 self.catalog = VanillaCatalog(self.db_path)
+                if self.vanilla_dir:
+                    self.catalog.rebase_vanilla_paths(self.vanilla_dir)
         except Exception:
             self.scan_result = None
 
@@ -516,6 +582,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_file(target)
             return
+        if parsed.path == "/favicon.svg" or parsed.path.startswith("/assets/"):
+            rel = unquote(parsed.path.lstrip("/"))
+            target = (static_dir() / rel).resolve()
+            try:
+                target.relative_to(static_dir().resolve())
+            except ValueError:
+                self.send_error(403)
+                return
+            self._send_file(target)
+            return
         if parsed.path == "/api/status":
             self._send_json(STATE.status())
             return
@@ -594,6 +670,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._handle_config(data)
             if parsed.path == "/api/choose_folder":
                 return self._handle_choose_folder(data)
+            if parsed.path == "/api/choose_file":
+                return self._handle_choose_file(data)
             if parsed.path == "/api/save_json":
                 return self._handle_save_json(data)
             if parsed.path == "/api/selections":
@@ -651,7 +729,7 @@ class Handler(BaseHTTPRequestHandler):
         vanilla_raw = data.get("vanilla_dir", "").strip()
         if not vanilla_raw and STATE.vanilla_dir:
             vanilla_raw = str(STATE.vanilla_dir)
-        vanilla_dir = resolve_vanilla_source(vanilla_raw, game_dir)
+        vanilla_dir = resolve_vanilla_source(vanilla_raw)
         if vanilla_dir and not vanilla_dir.exists():
             raise RuntimeError(i18n.tr("backend.error.vanillaMissing"))
         source_changed = STATE.vanilla_dir != vanilla_dir
@@ -673,6 +751,7 @@ class Handler(BaseHTTPRequestHandler):
         previous = STATE.scan_result if not source_changed else None
         if previous is None and not source_changed and STATE.carried_file_cache:
             previous = ScanResult(str(mods_dir), str(game_dir), [], {}, file_cache=STATE.carried_file_cache)
+        _rebase_scan_result(previous, vanilla_dir)
         STATE.scan_result = scan_mods(
             mods_dir,
             STATE.catalog,
@@ -720,47 +799,32 @@ class Handler(BaseHTTPRequestHandler):
         root.destroy()
         self._send_json({"path": path})
 
+    def _handle_choose_file(self, data: dict):
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        extensions = data.get("extensions") if isinstance(data.get("extensions"), list) else []
+        patterns = " ".join(f"*.{item}" for item in extensions if isinstance(item, str) and item.isalnum()) or "*.*"
+        path = filedialog.askopenfilename(
+            title=data.get("title") or i18n.tr("backend.dialog.chooseFolder"),
+            filetypes=[(i18n.tr("backend.dialog.allFilter"), patterns)],
+        )
+        root.destroy()
+        self._send_json({"path": path})
+
 
 def main():
     parser = argparse.ArgumentParser(description="ITM - Isaac texture conflict organizer")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--browser-fallback", action="store_true", help="无法使用原生窗口时回退到默认浏览器")
-    parser.add_argument("--headless", action="store_true", help="仅启动本地 API，用于测试")
     args = parser.parse_args()
 
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     url = f"http://{args.host}:{args.port}"
     print(f"ITM {__version__} 已启动：{url}")
-
-    import threading
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    if args.headless:
-        try:
-            thread.join()
-        except KeyboardInterrupt:
-            pass
-        return
     try:
-        try:
-            import webview
-        except ImportError:
-            if not args.browser_fallback:
-                raise
-            webview = None
-        if webview is None:
-            webbrowser.open(url)
-            input("按回车退出 ITM…")
-        else:
-            window = webview.create_window(
-                "ITM",
-                url,
-                width=1440,
-                height=920,
-                min_size=(1040, 720),
-            )
-            webview.start()
+        server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
