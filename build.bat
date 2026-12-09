@@ -7,6 +7,9 @@ if exist ".venv\Scripts\python.exe" set "PYTHON=.venv\Scripts\python.exe"
 %PYTHON% -c "import sys" >nul 2>nul
 if errorlevel 1 set "PYTHON=python"
 
+for /f "delims=" %%I in ('%PYTHON% -c "import sys; print(sys.base_prefix)"') do set "PY_BASE=%%I"
+if defined PY_BASE set "PATH=%PY_BASE%;%PY_BASE%\Library\bin;%PY_BASE%\DLLs;%PATH%"
+
 if not exist "frontend\node_modules" call npm --prefix frontend install
 if not exist "desktop\node_modules" call npm --prefix desktop install
 call npm --prefix frontend run build

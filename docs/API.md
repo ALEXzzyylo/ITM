@@ -677,4 +677,4 @@ UI 不需要直接读写这些文件；通过 `/api/status`、`/api/selections` 
 - 当前 UI 使用临时 DOM 级翻译层：内置英文映射配合语言包的 `_ui` 对象。固定语言代码 `local` 读取 `resources/locales/local.json`，缺失 key 逐项回退到英文。
 - `local.example.json` 中的文件名包含点号，会被语言代码校验忽略，不会出现在 `/api/locales` 的可用语言列表中。
 - 标记了 `data-i18n-skip` 的用户内容（分组名、来源名）不翻译；输入框只翻译 `placeholder/title/aria-label`，不修改用户输入。
-- 这个方案用于 1.0.0 的用户本地化；后续需要重构为稳定的 key 化前端翻译。
+- 这个方案用于 1.0.x 的用户本地化；后续需要重构为稳定的 key 化前端翻译。

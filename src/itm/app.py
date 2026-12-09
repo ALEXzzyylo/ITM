@@ -163,17 +163,20 @@ class AppState:
         self.carried_file_cache: dict = {}
         self.db_path = DATA_DIR / "asset_catalog.db"
         self._load_config()
-        if self._repair_local_paths():
+        if self._discard_stale_auto_vanilla():
             self.save_config()
         self._load_cache()
         self._load_selections()
 
-    def _repair_local_paths(self) -> bool:
-        local_vanilla = DATA_DIR / "vanilla_resources"
-        if local_vanilla.exists() and (self.vanilla_dir is None or not self.vanilla_dir.exists()):
-            self.vanilla_dir = local_vanilla.resolve()
-            return True
-        return False
+    def _discard_stale_auto_vanilla(self) -> bool:
+        path = self.vanilla_dir
+        if not path or path.name.lower() != "vanilla_resources":
+            return False
+        has_gfx = any((path / name / "gfx").exists() for name in ("resources", "resources-dlc3"))
+        if has_gfx:
+            return False
+        self.vanilla_dir = None
+        return True
 
     def _load_config(self):
         if not CONFIG_PATH.exists():

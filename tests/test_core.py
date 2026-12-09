@@ -8,13 +8,26 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
-from itm.catalog import AssetRecord, VanillaCatalog, classify_asset
+from itm.catalog import AssetRecord, VanillaCatalog, build_catalog, classify_asset
 from itm.compat import audit_selections
 from itm.exporter import apply_cleaned_mods, export_cleaned_mods
 from itm.scanner import scan_mods
 
 
 class CatalogTests(unittest.TestCase):
+    def test_catalog_build_without_vanilla_stays_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = build_catalog(None, root / "catalog.db", root / "work", None)
+            catalog = VanillaCatalog(root / "catalog.db")
+            try:
+                self.assertEqual(result["assets"], 0)
+                self.assertEqual(result["roots"], [])
+                self.assertEqual(catalog.count(), 0)
+            finally:
+                catalog.close()
+            self.assertFalse((root / "work" / "vanilla_resources").exists())
+
     def test_item_and_costume_share_group(self):
         item = classify_asset("gfx/items/collectibles/collectibles_001_test.png")
         costume = classify_asset("gfx/characters/costumes/costume_001_test.png")

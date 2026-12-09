@@ -601,7 +601,7 @@ ITM/
 
 ## 1.0 notes
 
-This is the 1.0.0 release. The core workflow is usable and the automated suites pass: 111 Python tests and 3 Electron tests. Verify these experimental areas in an exported copy first:
+This is the 1.0.0 release. The core workflow is usable and the automated suites pass: 114 Python tests and 3 Electron tests. Verify these experimental areas in an exported copy first:
 
 - Semantic grouping and name matching may still misgroup a few resources.
 - ANM2 previews step frames by default; after switching to interpolation, complex rotation, transparency, and special animations may still differ slightly.

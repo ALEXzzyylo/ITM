@@ -3,9 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import sqlite3
-import subprocess
 import threading
 from dataclasses import dataclass, asdict
 from functools import lru_cache
@@ -454,36 +452,6 @@ def classify_asset(path: str, maps: Optional[dict] = None) -> tuple[str, str, st
     return "Other", f"other:{norm_name(name)}", name, "", "", ""
 
 
-def ensure_vanilla_roots(game_dir: Path | None, work_dir: Path) -> list[Path]:
-    if game_dir is None:
-        raise RuntimeError(tr("backend.catalog.pickVanilla"))
-    roots = []
-    for name in ("resources", "resources-dlc3"):
-        root = game_dir / name
-        if (root / "gfx").exists():
-            roots.append(root)
-    if roots:
-        return roots
-
-    extractor = game_dir / "tools" / "ResourceExtractor" / "ResourceExtractor.exe"
-    if not extractor.exists():
-        raise RuntimeError(tr("backend.catalog.extractorMissing"))
-    output = work_dir / "vanilla_resources"
-    output.mkdir(parents=True, exist_ok=True)
-    subprocess.run(
-        [str(extractor), str(game_dir), str(output)],
-        cwd=str(extractor.parent),
-        check=True,
-    )
-    for name in ("resources", "resources-dlc3"):
-        root = output / name
-        if (root / "gfx").exists():
-            roots.append(root)
-    if not roots:
-        raise RuntimeError(tr("backend.catalog.extractNoGfx"))
-    return roots
-
-
 def build_catalog(game_dir: Path | None, db_path: Path, work_dir: Path, vanilla_dir: Path | None = None) -> dict:
     if vanilla_dir:
         roots = []
@@ -494,7 +462,7 @@ def build_catalog(game_dir: Path | None, db_path: Path, work_dir: Path, vanilla_
         if not roots:
             raise RuntimeError(tr("backend.catalog.gfxMissing"))
     else:
-        roots = ensure_vanilla_roots(game_dir, work_dir)
+        roots = []
     maps = _parse_xml_maps(roots)
     catalog = VanillaCatalog(db_path)
     catalog.clear()

@@ -1,13 +1,49 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+import itm.app as app_module
 from itm.app import _rebase_scan_result, _rebase_value, _rebase_vanilla_value, resolve_vanilla_source
 from itm.catalog import AssetRecord, VanillaCatalog
 from itm.scanner import ScanResult
 
 
 class MigrationTests(unittest.TestCase):
+    def test_startup_does_not_claim_unconfigured_local_vanilla_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "vanilla_resources").mkdir()
+            config = root / "last_config.json"
+            config.write_text(json.dumps({"vanilla_dir": str(root / "vanilla_resources")}), encoding="utf-8")
+            with mock.patch.multiple(
+                app_module,
+                DATA_DIR=root,
+                CONFIG_PATH=config,
+                CACHE_PATH=root / "scan_cache.json",
+                SELECTION_PATH=root / "selection_cache.json",
+            ):
+                state = app_module.AppState()
+                self.assertIsNone(state.vanilla_dir)
+
+    def test_startup_keeps_configured_valid_local_vanilla_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            vanilla = root / "vanilla_resources"
+            (vanilla / "resources" / "gfx").mkdir(parents=True)
+            config = root / "last_config.json"
+            config.write_text(json.dumps({"vanilla_dir": str(vanilla)}), encoding="utf-8")
+            with mock.patch.multiple(
+                app_module,
+                DATA_DIR=root,
+                CONFIG_PATH=config,
+                CACHE_PATH=root / "scan_cache.json",
+                SELECTION_PATH=root / "selection_cache.json",
+            ):
+                state = app_module.AppState()
+                self.assertEqual(state.vanilla_dir, vanilla)
+
     def test_missing_vanilla_path_stays_unconfigured(self):
         self.assertIsNone(resolve_vanilla_source(""))
 
