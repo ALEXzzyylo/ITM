@@ -1244,6 +1244,8 @@ class SelectionCacheTests(unittest.TestCase):
                 state.scan_result = ScanResult(str(root / "mods"), str(root / "game"), [], {}, file_cache=file_cache)
                 state.save_cache()
                 restored = AppState()
+                self.assertEqual(restored.scan_result.file_cache, {})
+                restored.ensure_file_cache()
                 self.assertEqual(restored.scan_result.file_cache, file_cache)
 
     def test_anm2_edits_survive_dirty_selection_cache(self):

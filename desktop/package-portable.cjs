@@ -19,17 +19,40 @@ if (!fs.existsSync(path.join(staticSrc, "index.html"))) {
   throw new Error("Frontend build is missing. Run npm --prefix frontend run build first.");
 }
 
+function cleanOutput(dir) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) cleanOutput(full);
+    else {
+      try {
+        fs.unlinkSync(full);
+      } catch (error) {
+        // External indexers may briefly lock this stock Electron file; it is unused when resources/app exists.
+        if (entry.name !== "default_app.asar") throw error;
+      }
+    }
+  }
+}
+
 const existingData = path.join(out, "data");
 if (fs.existsSync(existingData)) fs.renameSync(existingData, dataBackup);
 
 try {
-  fs.rmSync(out, { recursive: true, force: true });
+  cleanOutput(out);
   fs.mkdirSync(appDir, { recursive: true });
   fs.mkdirSync(backendDir, { recursive: true });
   fs.mkdirSync(localesDir, { recursive: true });
-  fs.cpSync(electronDist, out, { recursive: true });
+  fs.cpSync(electronDist, out, {
+    recursive: true,
+    filter: (src) => path.basename(src) !== "default_app.asar",
+  });
   fs.renameSync(path.join(out, "electron.exe"), path.join(out, "ITM.exe"));
-  fs.rmSync(path.join(out, "resources", "default_app.asar"), { force: true });
+  try {
+    fs.rmSync(path.join(out, "resources", "default_app.asar"), { force: true });
+  } catch {
+    // Locked by an external process; harmless since resources/app takes precedence.
+  }
   for (const name of ["main.cjs", "preload.cjs"]) fs.copyFileSync(path.join(__dirname, name), path.join(appDir, name));
   fs.cpSync(path.join(__dirname, "lib"), path.join(appDir, "lib"), { recursive: true });
   fs.cpSync(staticSrc, uiDir, { recursive: true });

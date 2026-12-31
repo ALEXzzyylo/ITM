@@ -2384,6 +2384,62 @@ html[data-input="key"] .source-card.is-selected::before {
   background: #fff;
 }
 
+.anim-zoom-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 3, 6, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.anim-zoom-panel {
+  position: relative;
+  max-width: 94vw;
+  max-height: 94vh;
+  overflow: auto;
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-modal);
+}
+
+.anim-zoom-panel .anm2 {
+  width: auto;
+  border: 0;
+  background: transparent;
+}
+
+.anim-zoom-panel .anm2-tabs {
+  display: none;
+}
+
+.anim-zoom-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.anim-zoom-close:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
 .anm2-controls {
   display: flex;
   flex-wrap: wrap;

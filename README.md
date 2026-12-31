@@ -8,7 +8,7 @@
 
 Windows desktop app · per-file source selection · ANM2 mixing and structure inspection · runs locally
 
-**Current version: 1.0.0**
+**Current version: 1.0.1**
 
 </div>
 
@@ -131,9 +131,11 @@ It is aimed at appearance pack authors and users who install several overlapping
 ### ANM2 animations and spritesheets
 
 - Preview the spritesheets used by an ANM2.
-- Play looping animations with selectable animation and speed; previews step frames by default and can switch to ANM2 interpolation.
-- Positions frames by XPivot / YPivot to approximate in-game cropping and playback.
-- Layer-region viewer: colors each layer's frame crop regions with animation filtering, hover highlighting, and per-layer visibility.
+- Animations loop over their full timeline, built from each frame's `Delay` and per-layer frame timing, so tracks with different frame counts or longer delays stay in sync; animation and speed are selectable.
+- Fits the whole animation's bounding box to the preview canvas and centers it, using one scale for all layers; frames are positioned by X/Y Position, XPivot / YPivot, rotation, scale, and shear to approximate in-game playback.
+- Previews step frames by default at 0.25× speed and can switch to ANM2 interpolation (interpolated frames transition from the previous frame to the current one); animation and speed are selectable.
+- Double-click the canvas or click the enlarge button to open a larger animation preview.
+- Layer-region viewer: colors each layer's frame crop regions with animation filtering, hover highlighting, and per-layer visibility; region rectangles use the same tick-to-frame timing as playback.
 - Supports relative DLC paths such as `..\..\resources-dlc3\...`.
 - Supports multi-spritesheet ANM2 mixing.
 - Mixed results provide an animation preview and static image previews per spritesheet.
@@ -209,6 +211,9 @@ ITM reads the mod load order from the latest Isaac log and combines it with DLC 
 - File signatures now open each file once to read NTFS change time, size, and samples, avoiding duplicate disk access.
 - On the development machine (about 40 mods and 15k slots): a full scan from scratch takes about 20–45 seconds; a no-change rescan takes about 4–6 seconds; a one-file full rebuild takes about 8 seconds; a targeted rebuild after applying one resource takes about 5–8 seconds. Actual times depend on disk, antivirus, and mod count.
 - The first scan after a cache-version upgrade reparses specs and may be slower; later scans return to cached speed.
+- The scan index (`scan_cache.json`) and the file-signature cache (`file_cache.json`) are stored separately: launch only parses the index, while file signatures and ANM2 specs load on the first scan, keeping startup fast even with large Mods folders.
+- Cache path rewriting only runs when the vanilla resource path has actually changed.
+- After upgrading from an older cache version, launch starts with an empty index until one scan rebuilds the cache (old file signatures are still reused where possible).
 
 ### Other
 
@@ -443,7 +448,7 @@ In an ANM2 source card, open the "Regions" preview tab:
 - Hovering a legend row highlights its regions; clicking it hides or shows that layer.
 - Regions come from ANM2 frame data, not from Lua runtime visibility.
 
-Animation previews step frames by default, which is closer to common in-game behavior; click the "Step frames" button to switch back to ANM2 interpolation. This only affects the preview, never files.
+Animation previews loop over the full timeline built from each frame's `Delay`. They step frames by default, which is closer to common in-game behavior; click the "Step frames" button to switch back to ANM2 interpolation. This only affects the preview, never files.
 
 ### Experimental ANM2 editing
 
@@ -601,7 +606,7 @@ ITM/
 
 ## 1.0 notes
 
-This is the 1.0.0 release. The core workflow is usable and the automated suites pass: 114 Python tests and 3 Electron tests. Verify these experimental areas in an exported copy first:
+This is the 1.0.1 release. The core workflow is usable and the automated suites pass: 114 Python tests and 3 Electron tests. Verify these experimental areas in an exported copy first:
 
 - Semantic grouping and name matching may still misgroup a few resources.
 - ANM2 previews step frames by default; after switching to interpolation, complex rotation, transparency, and special animations may still differ slightly.

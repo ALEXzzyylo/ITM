@@ -28,7 +28,7 @@ def main() -> None:
     staging = ROOT / "dist" / "release_staging"
     if staging.exists():
         shutil.rmtree(staging)
-    shutil.copytree(SOURCE, staging, ignore=shutil.ignore_patterns("data"))
+    shutil.copytree(SOURCE, staging, ignore=shutil.ignore_patterns("data", "default_app.asar"))
 
     if TARGET.exists():
         shutil.rmtree(TARGET)

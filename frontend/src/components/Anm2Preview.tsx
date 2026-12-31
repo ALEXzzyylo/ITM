@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { Pause, Play, StepBack, StepForward } from "lucide-react";
-import type { Anm2Description, Anm2Frame, Source } from "../types";
+import { createPortal } from "react-dom";
+import { Maximize2, Pause, Play, StepBack, StepForward, X } from "lucide-react";
+import type { Anm2Animation, Anm2Description, Anm2Frame, Source } from "../types";
 import { api } from "../lib/api";
 import { useApp } from "../state/store";
 import { layerColor } from "../lib/labels";
@@ -33,17 +34,100 @@ function lerpFrame(a: Anm2Frame, b: Anm2Frame, t: number): Anm2Frame {
   };
 }
 
+function frameDelay(frame: Anm2Frame) {
+  return Math.max(1, frame.delay || 1);
+}
+
+interface TrackTiming {
+  track: Anm2Animation["tracks"][number];
+  starts: number[];
+  ticks: number;
+}
+
+interface AnimationTimeline {
+  tracks: TrackTiming[];
+  ticks: number;
+}
+
+function buildTimeline(animation: Anm2Animation | null): AnimationTimeline {
+  if (!animation) return { tracks: [], ticks: 1 };
+  let ticks = 1;
+  const tracks = animation.tracks.map((track) => {
+    const starts: number[] = [];
+    let acc = 0;
+    for (const frame of track.frames) {
+      starts.push(acc);
+      acc += frameDelay(frame);
+    }
+    ticks = Math.max(ticks, acc);
+    return { track, starts, ticks: acc };
+  });
+  return { tracks, ticks };
+}
+
+function animationTickCount(animation: Anm2Animation) {
+  return buildTimeline(animation).ticks;
+}
+
+function frameAtTick(timing: TrackTiming, tick: number): { index: number; progress: number } {
+  const frames = timing.track.frames;
+  if (!frames.length) return { index: -1, progress: 0 };
+  for (let index = 0; index < frames.length; index += 1) {
+    const start = timing.starts[index];
+    const duration = frameDelay(frames[index]);
+    if (tick < start + duration) return { index, progress: (tick - start) / duration };
+  }
+  return { index: frames.length - 1, progress: 1 };
+}
+
+function animationBounds(animation: Anm2Animation | null) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const track of animation?.tracks ?? []) {
+    for (const frame of track.frames) {
+      if (!(frame.width > 0 && frame.height > 0)) continue;
+      const pivotX = frame.pivot_x;
+      const pivotY = frame.pivot_y;
+      minX = Math.min(minX, frame.x - pivotX, frame.x + frame.width - pivotX);
+      maxX = Math.max(maxX, frame.x - pivotX, frame.x + frame.width - pivotX);
+      minY = Math.min(minY, frame.y - pivotY, frame.y + frame.height - pivotY);
+      maxY = Math.max(maxY, frame.y - pivotY, frame.y + frame.height - pivotY);
+    }
+  }
+  if (![minX, maxX, minY, maxY].every(Number.isFinite)) {
+    minX = -1;
+    maxX = 1;
+    minY = -1;
+    maxY = 1;
+  }
+  return { minX, maxX, minY, maxY, width: Math.max(1, maxX - minX), height: Math.max(1, maxY - minY) };
+}
+
 export function Anm2Preview({
   source,
   compact = true,
   sheetOverrides,
   initialTab = "anim",
+  initialAnimation = "",
+  initialSpeed = 0.25,
+  initialInterp = false,
+  initialWhite = false,
+  canvasSize,
+  allowExpand = true,
   onZoom,
 }: {
   source: Source | null;
   compact?: boolean;
   sheetOverrides?: Record<string, string>;
   initialTab?: Tab;
+  initialAnimation?: string;
+  initialSpeed?: number;
+  initialInterp?: boolean;
+  initialWhite?: boolean;
+  canvasSize?: number;
+  allowExpand?: boolean;
   onZoom?: (src: string) => void;
 }) {
   const { openOverlay } = useApp();
@@ -52,12 +136,13 @@ export function Anm2Preview({
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const [tab, setTab] = useState<Tab>(initialTab);
-  const [animName, setAnimName] = useState("");
+  const [animName, setAnimName] = useState(initialAnimation);
   const [playing, setPlaying] = useState(true);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(initialSpeed);
   const [frame, setFrame] = useState(0);
-  const [interp, setInterp] = useState(false);
-  const [white, setWhite] = useState(false);
+  const [interp, setInterp] = useState(initialInterp);
+  const [white, setWhite] = useState(initialWhite);
+  const [expanded, setExpanded] = useState(false);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [highlight, setHighlight] = useState<string | null>(null);
   const [regionSheet, setRegionSheet] = useState("0");
@@ -65,14 +150,13 @@ export function Anm2Preview({
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const frameRef = useRef(0);
-  const fracRef = useRef(0);
+  const tickRef = useRef(0);
   const playingRef = useRef(playing);
   const speedRef = useRef(speed);
   const interpRef = useRef(interp);
   const hiddenRef = useRef(hidden);
   const whiteRef = useRef(white);
   const imagesRef = useRef(images);
-  const animRef = useRef<Anm2Description["animations"][number] | null>(null);
 
   playingRef.current = playing;
   speedRef.current = speed;
@@ -90,6 +174,7 @@ export function Anm2Preview({
     setFailed(false);
     setFrame(0);
     frameRef.current = 0;
+    setExpanded(false);
     setImages({});
     if (!path) return;
     setLoading(true);
@@ -98,7 +183,9 @@ export function Anm2Preview({
       .then((next) => {
         if (disposed) return;
         setDesc(next);
-        setAnimName(next.default_animation || next.animations[0]?.name || "");
+        const preferred =
+          initialAnimation && next.animations.some((item) => item.name === initialAnimation) ? initialAnimation : "";
+        setAnimName(preferred || next.default_animation || next.animations[0]?.name || "");
         setRegionSheet(next.spritesheets[0]?.id ?? "0");
         const entries = next.spritesheets.map((sheet) => {
           const src = sheetOverrides?.[sheet.id] ?? sheet.path;
@@ -140,19 +227,25 @@ export function Anm2Preview({
     () => desc?.animations.find((a) => a.name === animName) ?? desc?.animations[0] ?? null,
     [desc, animName],
   );
+  const timeline = useMemo(() => buildTimeline(animation), [animation]);
+  const bounds = useMemo(() => animationBounds(animation), [animation]);
 
   useEffect(() => {
-    animRef.current = animation;
     setFrame(0);
     frameRef.current = 0;
-    fracRef.current = 0;
+    tickRef.current = 0;
   }, [animation]);
 
-  useEffect(() => {
-    frameRef.current = frame;
-  }, [frame]);
+  const size = canvasSize ?? (compact ? 160 : 300);
 
-  const size = compact ? 160 : 300;
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [expanded]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -166,79 +259,78 @@ export function Anm2Preview({
 
     let raf = 0;
     let last = performance.now();
-    let acc = 0;
-    let runId = 0;
-    const myRun = ++runId;
+    let disposed = false;
 
-    const drawFrame = (f: number, frac: number) => {
-      const current = animRef.current;
+    const drawFrame = () => {
       ctx.clearRect(0, 0, size, size);
       if (whiteRef.current) {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, size, size);
       }
-      if (!current) return;
-      const n = Math.max(1, current.frame_num);
-      const fi = ((f % n) + n) % n;
+      if (!timeline.tracks.length) return;
+      const totalTicks = Math.max(1, timeline.ticks);
+      const tick = ((tickRef.current % totalTicks) + totalTicks) % totalTicks;
+      const scale = (size * 0.82) / Math.max(bounds.width, bounds.height, 1);
+      const offsetX = size / 2 - ((bounds.minX + bounds.maxX) / 2) * scale;
+      const offsetY = size / 2 - ((bounds.minY + bounds.maxY) / 2) * scale;
       ctx.imageSmoothingEnabled = false;
-      for (const track of current.tracks) {
+      for (const timing of timeline.tracks) {
+        const track = timing.track;
         if (hiddenRef.current.has(track.layer_id)) continue;
-        const base = track.frames[Math.min(fi, track.frames.length - 1)];
+        const { index, progress } = frameAtTick(timing, tick);
+        if (index < 0) continue;
+        const base = track.frames[index];
         if (!base || !base.visible) continue;
         let fr = base;
-        if (interpRef.current && base.interpolated && track.frames.length > 1) {
-          const next = track.frames[(fi + 1) % track.frames.length];
-          fr = lerpFrame(base, next, frac);
+        if (interpRef.current && base.interpolated && index > 0) {
+          fr = lerpFrame(track.frames[index - 1], base, Math.min(1, Math.max(0, progress)));
         }
         const layer = desc?.layers.find((l) => l.id === track.layer_id);
-        const img = imagesRef.current[layer?.spritesheet_id ?? "0"] ?? imagesRef.current["0"];
+        const img = layer ? imagesRef.current[layer.spritesheet_id] : undefined;
         if (!img) continue;
-        const scale = Math.min(24, (size * 0.82) / Math.max(fr.width, fr.height, 1));
-        const drawW = fr.width * scale;
-        const drawH = fr.height * scale;
-        const offsetX = (fr.width / 2 - fr.pivot_x) * scale;
-        const offsetY = (fr.height / 2 - fr.pivot_y) * scale;
+        const pivotX = fr.pivot_x * scale;
+        const pivotY = fr.pivot_y * scale;
+        const drawW = Math.max(1, fr.width) * scale;
+        const drawH = Math.max(1, fr.height) * scale;
         ctx.save();
         ctx.globalAlpha = Math.max(0, Math.min(1, fr.alpha));
-        ctx.translate(size / 2 + offsetX + fr.x * scale, size / 2 + offsetY + fr.y * scale);
+        ctx.translate(offsetX + fr.x * scale, offsetY + fr.y * scale);
         ctx.rotate((fr.rotation * Math.PI) / 180);
+        ctx.transform(1, Math.tan((fr.shear_y * Math.PI) / 180), Math.tan((fr.shear_x * Math.PI) / 180), 1, 0, 0);
         ctx.scale(fr.scale_x || 1, fr.scale_y || 1);
-        ctx.drawImage(img, fr.crop_x, fr.crop_y, Math.max(1, fr.width), Math.max(1, fr.height), -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.drawImage(img, fr.crop_x, fr.crop_y, Math.max(1, fr.width), Math.max(1, fr.height), -pivotX, -pivotY, drawW, drawH);
         ctx.restore();
       }
     };
 
     const loop = (now: number) => {
-      if (myRun !== runId) return;
-      const current = animRef.current;
-      if (playingRef.current && current) {
-        const fps = (desc?.fps || 30) * speedRef.current;
-        const delay = Math.max(1, current.tracks[0]?.frames[frameRef.current]?.delay ?? 1);
-        const frameMs = (1000 / fps) * delay;
-        acc += now - last;
-        if (acc >= frameMs) {
-          const steps = Math.floor(acc / frameMs);
-          acc %= frameMs;
-          const n = Math.max(1, current.frame_num);
-          const next = frameRef.current + steps;
-          const wrapped = current.loop ? next % n : Math.min(n - 1, next);
-          frameRef.current = wrapped;
-          setFrame(wrapped);
-        }
-        fracRef.current = Math.min(1, acc / frameMs);
-      }
+      if (disposed) return;
+      const dt = Math.min(250, Math.max(0, now - last));
       last = now;
-      drawFrame(frameRef.current, fracRef.current);
+      if (playingRef.current && timeline.tracks.length) {
+        const fps = desc?.fps || 30;
+        const totalTicks = Math.max(1, timeline.ticks);
+        let next = tickRef.current + (dt / 1000) * fps * speedRef.current;
+        next %= totalTicks;
+        if (next < 0) next += totalTicks;
+        tickRef.current = next;
+        const tick = Math.floor(next);
+        if (tick !== frameRef.current) {
+          frameRef.current = tick;
+          setFrame(tick);
+        }
+      }
+      drawFrame();
       raf = requestAnimationFrame(loop);
     };
 
     raf = requestAnimationFrame(loop);
-    drawFrame(frameRef.current, 0);
+    drawFrame();
     return () => {
-      runId += 1;
+      disposed = true;
       cancelAnimationFrame(raf);
     };
-  }, [desc, tab, size, animation]);
+  }, [desc, tab, size, animation, timeline, bounds]);
 
   if (!path) return null;
 
@@ -260,7 +352,13 @@ export function Anm2Preview({
     );
   }
 
-  const total = Math.max(1, animation?.frame_num ?? 1);
+  const total = Math.max(1, timeline.ticks);
+  const scrubTo = (tick: number) => {
+    playingRef.current = false;
+    tickRef.current = tick;
+    frameRef.current = tick;
+    setFrame(tick);
+  };
   const sheets = desc.spritesheets;
   const activeSheet = sheets.find((s) => s.id === regionSheet) ?? sheets[0];
   const activeImg = activeSheet ? images[activeSheet.id] : undefined;
@@ -272,7 +370,9 @@ export function Anm2Preview({
             const layerIndex = desc.layers.findIndex((l) => l.id === track.layer_id);
             const layer = desc.layers[layerIndex];
             if (!layer || layer.spritesheet_id !== activeSheet.id) return null;
-            const fr = track.frames[Math.min(frame, track.frames.length - 1)];
+            const timing = timeline.tracks.find((item) => item.track.layer_id === track.layer_id);
+            const frameIndex = timing ? frameAtTick(timing, frame).index : -1;
+            const fr = frameIndex >= 0 ? track.frames[frameIndex] : undefined;
             if (!fr || !fr.visible) return null;
             const img = images[activeSheet.id];
             const w = img?.naturalWidth || activeSheet.width || 1;
@@ -297,6 +397,7 @@ export function Anm2Preview({
       : [];
 
   return (
+    <>
     <div className="anm2">
       <div className="anm2-tabs" role="tablist" aria-label="ANM2 预览模式">
         {(
@@ -331,16 +432,21 @@ export function Anm2Preview({
         {tab === "anim" && (
           <>
             <div className={`anm2-canvas-wrap ${white ? "is-white" : ""}`}>
-              <canvas ref={canvasRef} style={{ width: size, height: size }} aria-label="ANM2 动画预览" />
+              <canvas
+                ref={canvasRef}
+                style={{ width: size, height: size }}
+                aria-label="ANM2 动画预览"
+                onDoubleClick={() => allowExpand && setExpanded(true)}
+              />
             </div>
             <div className="anm2-controls">
-              <IconButton label="上一帧" onClick={() => { setPlaying(false); setFrame((f) => (f - 1 + total) % total); }}>
+              <IconButton label="上一帧" onClick={() => { setPlaying(false); scrubTo((frame - 1 + total) % total); }}>
                 <StepBack size={13} />
               </IconButton>
               <IconButton label={playing ? "暂停" : "播放"} onClick={() => setPlaying((p) => !p)}>
                 {playing ? <Pause size={14} /> : <Play size={14} />}
               </IconButton>
-              <IconButton label="下一帧" onClick={() => { setPlaying(false); setFrame((f) => (f + 1) % total); }}>
+              <IconButton label="下一帧" onClick={() => { setPlaying(false); scrubTo((frame + 1) % total); }}>
                 <StepForward size={13} />
               </IconButton>
               <div className="anm2-speed" role="group" aria-label="播放速度">
@@ -359,7 +465,7 @@ export function Anm2Preview({
                   value={frame}
                   onChange={(e) => {
                     setPlaying(false);
-                    setFrame(Number(e.target.value));
+                    scrubTo(Number(e.target.value));
                   }}
                   aria-label="动画帧"
                 />
@@ -369,7 +475,7 @@ export function Anm2Preview({
               <select value={animName} onChange={(e) => setAnimName(e.target.value)} aria-label="动画">
                 {desc.animations.map((a) => (
                   <option key={a.name} value={a.name}>
-                    {a.name} · {a.frame_num} 帧
+                    {a.name} · {animationTickCount(a)} 帧
                   </option>
                 ))}
               </select>
@@ -381,6 +487,11 @@ export function Anm2Preview({
               <button className={`btn btn-sm ${white ? "btn-primary" : ""}`} onClick={() => setWhite((v) => !v)} aria-pressed={white}>
                 白底
               </button>
+              {allowExpand && (
+                <IconButton label="放大预览" onClick={() => setExpanded(true)}>
+                  <Maximize2 size={13} />
+                </IconButton>
+              )}
               <span className="anm2-meta">
                 {frame + 1}/{total} · {desc.fps}fps
               </span>
@@ -449,5 +560,39 @@ export function Anm2Preview({
         )}
       </div>
     </div>
+    {expanded &&
+      allowExpand &&
+      createPortal(
+        <div
+          className="anim-zoom-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="动画放大预览"
+          onPointerDown={(event) => {
+            if (event.target === event.currentTarget) setExpanded(false);
+          }}
+        >
+          <div className="anim-zoom-panel">
+            <button className="anim-zoom-close" onClick={() => setExpanded(false)} aria-label="关闭放大预览">
+              <X size={16} />
+            </button>
+            <Anm2Preview
+              source={source}
+              compact={false}
+              canvasSize={520}
+              sheetOverrides={sheetOverrides}
+              initialTab="anim"
+              initialAnimation={animName}
+              initialSpeed={speed}
+              initialInterp={interp}
+              initialWhite={white}
+              allowExpand={false}
+              onZoom={onZoom}
+            />
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }

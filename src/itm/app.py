@@ -37,7 +37,7 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 CONFIG_PATH = DATA_DIR / "last_config.json"
 CACHE_PATH = DATA_DIR / "scan_cache.json"
 SELECTION_PATH = DATA_DIR / "selection_cache.json"
-CACHE_VERSION = 27
+CACHE_VERSION = 28
 _RE_VANILLA_ROOT = re.compile(r"(?i)^.*?[\\/]vanilla_resources(?=[\\/]|$)")
 
 
@@ -72,6 +72,18 @@ def _rebase_vanilla_value(value, new_root: Path):
     if isinstance(value, str):
         return _RE_VANILLA_ROOT.sub(lambda _match: replacement, value)
     return value
+
+
+def _rebase_cache_data(data, cached_vanilla: str, current_vanilla: Path | None):
+    if not current_vanilla or not current_vanilla.exists():
+        return data
+    if str(current_vanilla) == cached_vanilla:
+        return data
+    data = _rebase_vanilla_value(data, current_vanilla)
+    cached_vanilla_path = Path(cached_vanilla) if cached_vanilla else None
+    if cached_vanilla_path is None or not cached_vanilla_path.exists():
+        data = _rebase_value(data, cached_vanilla_path, current_vanilla)
+    return data
 
 
 def _rebase_scan_result(result: ScanResult | None, new_root: Path | None):
@@ -161,6 +173,7 @@ class AppState:
         self.texture_edits: dict = {}
         self.selection_key = ""
         self.carried_file_cache: dict = {}
+        self.file_cache_loaded = False
         self.db_path = DATA_DIR / "asset_catalog.db"
         self._load_config()
         if self._discard_stale_auto_vanilla():
@@ -213,11 +226,27 @@ class AppState:
             encoding="utf-8",
         )
 
+    def _file_cache_path(self) -> Path:
+        return CACHE_PATH.with_name("file_cache.json")
+
     def save_cache(self):
         if not self.scan_result:
             return
+        self.ensure_file_cache()
         from datetime import datetime
         self.cache_time = datetime.now().isoformat(timespec="seconds")
+        self._file_cache_path().write_text(
+            json.dumps(
+                {
+                    "version": CACHE_VERSION,
+                    "vanilla_dir": str(self.vanilla_dir),
+                    "file_cache": self.scan_result.file_cache,
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ),
+            encoding="utf-8",
+        )
         CACHE_PATH.write_text(
             json.dumps(
                 {
@@ -229,7 +258,6 @@ class AppState:
                     "cached_at": self.cache_time,
                     "groups": self.scan_result.groups,
                     "stats": self.scan_result.stats,
-                    "file_cache": self.scan_result.file_cache,
                 },
                 ensure_ascii=False,
                 separators=(",", ":"),
@@ -237,18 +265,36 @@ class AppState:
             encoding="utf-8",
         )
 
+    def ensure_file_cache(self):
+        if self.file_cache_loaded or self.scan_result is None:
+            return
+        self.file_cache_loaded = True
+        path = self._file_cache_path()
+        if not path.exists():
+            return
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("version") != CACHE_VERSION:
+                return
+            self.scan_result.file_cache = _rebase_cache_data(
+                data.get("file_cache", {}),
+                data.get("vanilla_dir", ""),
+                self.vanilla_dir,
+            )
+        except Exception:
+            pass
+
+    def set_scan_result(self, result: ScanResult):
+        self.scan_result = result
+        self.file_cache_loaded = True
+
     def _load_cache(self):
         if not CACHE_PATH.exists():
             return
         try:
             data = json.loads(CACHE_PATH.read_text(encoding="utf-8"))
             cached_vanilla = data.get("vanilla_dir", "")
-            cached_vanilla_path = Path(cached_vanilla) if cached_vanilla else None
-            if self.vanilla_dir and self.vanilla_dir.exists():
-                data = _rebase_vanilla_value(data, self.vanilla_dir)
-            if str(self.vanilla_dir) != cached_vanilla:
-                if self.vanilla_dir and self.vanilla_dir.exists() and (cached_vanilla_path is None or not cached_vanilla_path.exists()):
-                    data = _rebase_value(data, cached_vanilla_path, self.vanilla_dir)
+            data = _rebase_cache_data(data, cached_vanilla, self.vanilla_dir)
             if str(self.mods_dir) != data.get("mods_dir") or str(self.game_dir) != data.get("game_dir") or str(self.vanilla_dir) != data.get("vanilla_dir") or str(self.backup_compare_dir) != data.get("backup_compare_dir"):
                 return
             if data.get("version") != CACHE_VERSION:
@@ -259,10 +305,10 @@ class AppState:
                 data["game_dir"],
                 data.get("groups", []),
                 data.get("stats", {}),
-                file_cache=data.get("file_cache", {}),
             )
             self.scan_result.slots_by_path = {slot["path"]: slot for group in self.scan_result.groups for slot in group["slots"]}
             self.cache_time = data.get("cached_at", "")
+            self.file_cache_loaded = False
             if self.db_path.exists():
                 self.catalog = VanillaCatalog(self.db_path)
                 if self.vanilla_dir:
@@ -486,7 +532,8 @@ def _apply_job(job_id: str, data: dict):
         for key in ("copied", "mirrored", "removed", "mixed", "anm2_edited", "texture_edited")
         for rel in manifest.get(key, [])
     }
-    STATE.scan_result = scan_mods(
+    STATE.ensure_file_cache()
+    result = scan_mods(
         STATE.mods_dir,
         STATE.catalog,
         include_vanilla_only=bool(data.get("include_vanilla_only", False)),
@@ -498,7 +545,8 @@ def _apply_job(job_id: str, data: dict):
         changed_paths=changed_paths if not backup_dir else None,
         affected_logicals=set(data.get("selections", {})) | set(data.get("mixes", {})) | set(data.get("anm2_edits", {})) | set(data.get("texture_edits", {})),
     )
-    STATE.scan_result.game_dir = str(STATE.game_dir)
+    result.game_dir = str(STATE.game_dir)
+    STATE.set_scan_result(result)
     STATE.save_cache()
     STATE.save_selections({}, STATE.notes, STATE.selection_key, {}, dirty=False, anm2_edits={}, texture_edits={})
     manifest["compatibility"] = compatibility
@@ -752,10 +800,12 @@ class Handler(BaseHTTPRequestHandler):
         if STATE.backup_compare_dir and not STATE.backup_compare_dir.exists():
             raise RuntimeError(i18n.tr("backend.error.backupMissing"))
         previous = STATE.scan_result if not source_changed else None
+        if previous is not None:
+            STATE.ensure_file_cache()
         if previous is None and not source_changed and STATE.carried_file_cache:
             previous = ScanResult(str(mods_dir), str(game_dir), [], {}, file_cache=STATE.carried_file_cache)
         _rebase_scan_result(previous, vanilla_dir)
-        STATE.scan_result = scan_mods(
+        result = scan_mods(
             mods_dir,
             STATE.catalog,
             include_vanilla_only=bool(data.get("include_vanilla_only", False)),
@@ -767,7 +817,8 @@ class Handler(BaseHTTPRequestHandler):
             mod_order=detect_mod_order(game_dir),
         )
         STATE.carried_file_cache = {}
-        STATE.scan_result.game_dir = str(game_dir)
+        result.game_dir = str(game_dir)
+        STATE.set_scan_result(result)
         STATE.save_config()
         STATE.save_cache()
         self._send_json({"status": STATE.status(), "stats": STATE.scan_result.stats})

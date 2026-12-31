@@ -1,6 +1,6 @@
 # ITM 本地 API 与 UI 对接契约
 
-本文档描述 ITM 当前版本（`1.0.0`）的 Electron/React 前端可用接口。前端通过 HTTP JSON 与 Python 后端对接；窗口和原生文件对话框由 Electron 提供。
+本文档描述 ITM 当前版本（`1.0.1`）的 Electron/React 前端可用接口。前端通过 HTTP JSON 与 Python 后端对接；窗口和原生文件对话框由 Electron 提供。
 
 ## 1. 基本约定
 
@@ -47,7 +47,7 @@
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `version` | string | 程序版本，例如 `1.0.0` |
+| `version` | string | 程序版本，例如 `1.0.1` |
 | `mods_dir` | string | 当前 Mods 目录 |
 | `game_dir` | string | 游戏根目录 |
 | `vanilla_dir` | string | 原版资源目录或解压目录 |
